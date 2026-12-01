@@ -10,23 +10,269 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  ci:
+  unit:
+    name: typecheck-lint-unit
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-      - name: Install, lint, test (runs once package.json exists)
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm run test:unit
+
+      - name: Log canary and no-outbound
+        run: npx vitest run tests/integration/log-canary.test.ts tests/integration/no-outbound.test.ts
+
+      - name: npm audit
+        run: npm audit --audit-level=high
+
+  integration:
+    name: integration-compose
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Assert postgres compose hardening
         run: |
-          if [ -f package.json ]; then
-            if [ -f package-lock.json ]; then npm ci; else npm install; fi
-            npm run --if-present lint
-            npm run --if-present typecheck
-            npm test --if-present
-            npm run --if-present build
-          else
-            echo "No package.json yet. Empty default branch; CI is ready for the first PR."
+          set -euo pipefail
+          export POSTGRES_PASSWORD=ci-compose-assert-secret
+          rendered="$(docker compose --profile postgres config)"
+          echo "$rendered" | tee /tmp/compose-config.yml
+          if echo "$rendered" | grep -E 'published: ["'\'']?5432["'\'']?|0\.0\.0\.0:5432|:5432:5432'; then
+            echo "Postgres must not publish 5432 on all interfaces"
+            exit 1
           fi
+          if echo "$rendered" | grep -E 'POSTGRES_PASSWORD:[[:space:]]*connector[[:space:]]*$|POSTGRES_PASSWORD: connector'; then
+            echo "Postgres password must come from POSTGRES_PASSWORD env, not a literal"
+            exit 1
+          fi
+          echo "$rendered" | grep -q 'POSTGRES_PASSWORD: ci-compose-assert-secret'
+
+      - name: Run compose integration tests
+        env:
+          POSTGRES_PASSWORD: ci-integration-test-secret
+        run: docker compose -f docker-compose.test.yml run --rm tester
+
+      - name: Stop test stack
+        if: always()
+        run: docker compose -f docker-compose.test.yml down -v
+
+  gitleaks:
+    name: gitleaks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Install gitleaks
+        run: |
+          set -euo pipefail
+          curl -sSL -o /tmp/gitleaks.tgz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  /tmp/gitleaks.tgz" | sha256sum -c -
+          tar -xzf /tmp/gitleaks.tgz -C /tmp gitleaks
+          sudo mv /tmp/gitleaks /usr/local/bin/gitleaks
+          gitleaks version
+
+      - name: Run gitleaks on full history
+        run: gitleaks detect --source . -v
+
+  dependency-review:
+    name: dependency-review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Dependency review
+        id: review
+        continue-on-error: true
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+
+      - name: Note when Dependency graph is unavailable
+        if: steps.review.outcome != 'success'
+        run: |
+          echo "Dependency review unavailable or failed (often Forbidden until Dependency graph is enabled)."
+          echo "Owner action needed: enable Dependency graph / Dependency review for this public repo."
+          echo "npm audit --audit-level=high still runs in the unit job."
+
+  codeql:
+    name: codeql
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3.39.5
+        with:
+          languages: javascript-typescript
+          build-mode: none
+
+      - name: Perform CodeQL analysis
+        uses: github/codeql-action/analyze@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3.39.5
+
+  docker:
+    name: docker-build-trivy
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: false
+          load: true
+          tags: sp-mail-connector:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Verify CLI entrypoint in image
+        run: |
+          set -euo pipefail
+          docker run --rm --entrypoint node sp-mail-connector:ci dist/cli.js --help | tee /tmp/cli-help.txt
+          grep -q 'sp-mail-connector <command>' /tmp/cli-help.txt
+
+      - name: Run image and curl /healthz and /readyz
+        run: |
+          set -euo pipefail
+          KEY="$(openssl rand -base64 32)"
+          docker network create sp-mail-ci-net
+          docker run -d --name sp-mail-ci-pg --network sp-mail-ci-net \
+            -e POSTGRES_DB=sp_mail_connector \
+            -e POSTGRES_USER=connector \
+            -e POSTGRES_PASSWORD=ci-healthz-secret \
+            postgres:16.9-alpine@sha256:7c688148e5e156d0e86df7ba8ae5a05a2386aaec1e2ad8e6d11bdf10504b1fb7
+          for i in $(seq 1 30); do
+            if docker exec sp-mail-ci-pg pg_isready -U connector -d sp_mail_connector >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          docker run -d --name sp-mail-ci-app --network sp-mail-ci-net -p 127.0.0.1:18080:8080 \
+            -e PUBLIC_URL=https://mail-connector.example.com \
+            -e ENCRYPTION_KEY="$KEY" \
+            -e DATABASE_URL=postgres://connector:ci-healthz-secret@sp-mail-ci-pg:5432/sp_mail_connector \
+            -e AUTO_MIGRATE=true \
+            -e LOG_LEVEL=info \
+            sp-mail-connector:ci
+          ok=0
+          for i in $(seq 1 45); do
+            if curl -fsS http://127.0.0.1:18080/healthz | tee /tmp/healthz.json; then
+              echo "docker /healthz ok"
+              ok=1
+              break
+            fi
+            sleep 1
+          done
+          test "$ok" = "1"
+          ready_ok=0
+          for i in $(seq 1 45); do
+            code="$(curl -sS -o /tmp/readyz.json -w '%{http_code}' http://127.0.0.1:18080/readyz || true)"
+            if [ "$code" = "200" ]; then
+              cat /tmp/readyz.json
+              echo "docker /readyz ok"
+              ready_ok=1
+              break
+            fi
+            sleep 1
+          done
+          docker logs sp-mail-ci-app || true
+          docker rm -f sp-mail-ci-app sp-mail-ci-pg || true
+          docker network rm sp-mail-ci-net || true
+          test "$ready_ok" = "1"
+
+      - name: Install Trivy
+        run: |
+          set -euo pipefail
+          curl -sSL -o /tmp/trivy.tgz https://github.com/aquasecurity/trivy/releases/download/v0.76.2/trivy_0.76.2_Linux-64bit.tar.gz
+          echo "bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf  /tmp/trivy.tgz" | sha256sum -c -
+          tar -xzf /tmp/trivy.tgz -C /tmp trivy
+          sudo mv /tmp/trivy /usr/local/bin/trivy
+          trivy --version
+
+      - name: Trivy image scan
+        run: |
+          trivy image --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed --no-progress sp-mail-connector:ci
+
+  ci:
+    name: ci
+    runs-on: ubuntu-latest
+    if: always()
+    needs:
+      - unit
+      - integration
+      - gitleaks
+      - dependency-review
+      - codeql
+      - docker
+    steps:
+      - name: Require all CI jobs to succeed
+        run: |
+          set -euo pipefail
+          echo "unit=${{ needs.unit.result }}"
+          echo "integration=${{ needs.integration.result }}"
+          echo "gitleaks=${{ needs.gitleaks.result }}"
+          echo "dependency-review=${{ needs.dependency-review.result }}"
+          echo "codeql=${{ needs.codeql.result }}"
+          echo "docker=${{ needs.docker.result }}"
+          failed=0
+          for result in \
+            "${{ needs.unit.result }}" \
+            "${{ needs.integration.result }}" \
+            "${{ needs.gitleaks.result }}" \
+            "${{ needs.dependency-review.result }}" \
+            "${{ needs.codeql.result }}" \
+            "${{ needs.docker.result }}"
+          do
+            if [ "$result" = "failure" ] || [ "$result" = "cancelled" ]; then
+              echo "Required job ended with $result"
+              failed=1
+            elif [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
+              echo "Required job ended with unexpected result $result"
+              failed=1
+            fi
+          done
+          exit "$failed"
