@@ -1,6 +1,6 @@
 # sp-mail-connector
 
-Open-source, self-hosted IMAP/SMTP mail MCP connector. It is being built to let Grok Bot and other MCP clients list folders, search, read messages and attachments, draft, reply, mark, and move. Sending is a separate step that needs the user's OK. Delete moves messages to Trash.
+Open-source, self-hosted IMAP/SMTP mail MCP connector. It is being built to let Grok Bot and other MCP clients list folders, search, read messages and attachments, draft, reply, mark, and move. Sending will be a separate step that needs the user's OK. Delete will move messages to Trash.
 
 **Status: In development, not yet usable.**
 
