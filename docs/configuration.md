@@ -33,13 +33,13 @@ The process refuses to start without a key, or with a known sample value.
 
 ## Limits and timeouts
 
-Section 8 defaults are loaded as validated config. Examples: 60 tool calls per minute per connection (burst 20), 20 sends per hour and 100 per day, TCP connect 10 s, IMAP command 20 s, tool 30 s, send 45 s. Breaches return `MAIL_SERVER_TIMEOUT` and never hang. Out-of-safe-range values (for example sends above 500 per day) refuse startup.
+Section 8 defaults are loaded as validated config. Examples: 60 tool calls per minute per connection (burst 20), 20 sends per hour and 100 per day, TCP connect 10 s, IMAP command 20 s, tool 30 s, send 45 s. Enforcement is planned so breaches will return `MAIL_SERVER_TIMEOUT` and never hang. Out-of-safe-range values (for example sends above 500 per day) refuse startup.
 
 ## Mail host policy
 
-User-supplied hosts are resolved once. Every address is checked, then the socket connects to a checked address with no second DNS lookup. Refused ranges include loopback, private, link-local, CGNAT, multicast, unique-local IPv6, cloud metadata, and the connector's own addresses. A refusal returns only `server address not allowed`.
+User-supplied hosts will be resolved once. Every address will be checked, then the socket will connect to a checked address with no second DNS lookup. Refused ranges are planned to include loopback, private, link-local, CGNAT, multicast, unique-local IPv6, cloud metadata, and the connector's own addresses. A refusal will return only `server address not allowed`.
 
-`MAIL_HOST_ALLOWLIST` can let selected private hosts through. Loopback, link-local, and metadata stay refused even if listed. Document that risk for operators who enable it.
+`MAIL_HOST_ALLOWLIST` is planned to let selected private hosts through. Loopback, link-local, and metadata will stay refused even if listed. Document that risk for operators who enable it.
 
 ## Key rotation
 
