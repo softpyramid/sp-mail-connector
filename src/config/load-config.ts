@@ -75,7 +75,19 @@ function parseAllowlist(raw: string | undefined): string[] {
   return raw
     .split(",")
     .map((part) => part.trim())
-    .filter(Boolean);
+    .filter(Boolean)
+    .map((entry) => {
+      // IPv6 CIDRs need careful canonicalization; refuse until supported.
+      if (entry.includes("/")) {
+        const base = entry.split("/")[0] ?? "";
+        if (base.includes(":") || entry.toLowerCase().startsWith("v6:")) {
+          throw new ConfigError(
+            `MAIL_HOST_ALLOWLIST IPv6 CIDRs are not supported (${entry}). Use hostnames or IPv4 CIDRs.`,
+          );
+        }
+      }
+      return entry;
+    });
 }
 
 function detectDialect(databaseUrl: string): "sqlite" | "postgres" {

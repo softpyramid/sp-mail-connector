@@ -1,3 +1,5 @@
+import net from "node:net";
+import tls from "node:tls";
 import { ImapFlow } from "imapflow";
 import nodemailer from "nodemailer";
 import type { AppConfig } from "../config/types.js";
@@ -44,6 +46,12 @@ function mapErrorToReason(
       ? Number((error as { responseCode?: unknown }).responseCode)
       : undefined;
 
+  if (
+    message.includes("server address not allowed") ||
+    (typeof error === "object" && error && "ssrfBlocked" in error)
+  ) {
+    return failure(protocol, host, port, "server address not allowed");
+  }
   if (code === "enetunreach" || code === "econnrefused" || message.includes("econnrefused")) {
     return failure(protocol, host, port, "connection refused or port blocked");
   }
@@ -70,10 +78,12 @@ function mapErrorToReason(
     return failure(protocol, host, port, "certificate not valid for this host");
   }
   if (
+    message.includes("does not support starttls") ||
     message.includes("wrong version number") ||
     message.includes("ssl routines") ||
     (message.includes("tls") && message.includes("plain")) ||
-    (security === "none" && message.includes("ssl"))
+    (security === "none" && message.includes("ssl")) ||
+    (typeof error === "object" && error && "tlsFailed" in error)
   ) {
     return failure(protocol, host, port, "security mismatch");
   }
@@ -131,6 +141,30 @@ function isFailure(value: unknown): value is ConnectionFailure {
   return Boolean(value && typeof value === "object" && "ok" in value && (value as { ok: unknown }).ok === false);
 }
 
+function connectPlainSocket(
+  host: string,
+  port: number,
+  timeoutMs: number,
+): Promise<net.Socket> {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect({ host, port });
+    const onError = (err: Error) => {
+      socket.destroy();
+      reject(err);
+    };
+    socket.setTimeout(timeoutMs, () => {
+      socket.destroy();
+      reject(Object.assign(new Error("timed out"), { code: "ETIMEDOUT" }));
+    });
+    socket.once("error", onError);
+    socket.once("connect", () => {
+      socket.setTimeout(0);
+      socket.off("error", onError);
+      resolve(socket);
+    });
+  });
+}
+
 async function testImap(
   input: MailEndpointInput,
   config: AppConfig,
@@ -141,10 +175,14 @@ async function testImap(
     return failure("imap", input.host, input.port, guarded.reason);
   }
 
+  const connectHost = guarded.endpoint.addresses[0] ?? input.host;
   const client = new ImapFlow({
-    host: guarded.endpoint.addresses[0] ?? input.host,
+    host: connectHost,
     port: input.port,
     secure: input.security === "tls",
+    // Explicit: never opportunistic STARTTLS (would silently downgrade "none",
+    // or skip required STARTTLS).
+    doSTARTTLS: input.security === "starttls",
     servername: input.host,
     auth: {
       user: input.username,
@@ -160,6 +198,32 @@ async function testImap(
     },
   });
 
+  // Verify the peer before LOGIN/AUTHENTICATE credentials are sent.
+  // ImapFlow keeps authenticate/socket internal; wrap via a narrow escape hatch.
+  type ImapFlowAuthHook = {
+    authenticate: () => Promise<boolean>;
+    socket?: { remoteAddress?: string };
+  };
+  const hooked = client as unknown as ImapFlowAuthHook;
+  const originalAuthenticate = hooked.authenticate.bind(client);
+  hooked.authenticate = async () => {
+    const peer = hooked.socket?.remoteAddress;
+    if (!peer) {
+      const err = Object.assign(new Error("server address not allowed"), {
+        ssrfBlocked: true,
+      });
+      throw err;
+    }
+    const peerCheck = assertConnectedPeerAllowed(input.host, peer, config);
+    if (!peerCheck.ok) {
+      const err = Object.assign(new Error("server address not allowed"), {
+        ssrfBlocked: true,
+      });
+      throw err;
+    }
+    return originalAuthenticate();
+  };
+
   try {
     const connectResult = await withTimeout(
       client.connect(),
@@ -168,16 +232,6 @@ async function testImap(
     );
     if (isFailure(connectResult)) {
       return connectResult;
-    }
-
-    const peer = (client as unknown as { socket?: { remoteAddress?: string } })
-      .socket?.remoteAddress;
-    if (peer) {
-      const peerCheck = assertConnectedPeerAllowed(input.host, peer, config);
-      if (!peerCheck.ok) {
-        await client.logout().catch(() => undefined);
-        return failure("imap", input.host, input.port, peerCheck.reason);
-      }
     }
 
     const listResult = await withTimeout(
@@ -222,8 +276,10 @@ async function testSmtp(
     return failure("smtp", input.host, input.port, guarded.reason);
   }
 
+  const connectHost = guarded.endpoint.addresses[0] ?? input.host;
+
   const transporter = nodemailer.createTransport({
-    host: guarded.endpoint.addresses[0] ?? input.host,
+    host: connectHost,
     port: input.port,
     secure: input.security === "tls",
     requireTLS: input.security === "starttls",
@@ -240,6 +296,55 @@ async function testSmtp(
       rejectUnauthorized: true,
     },
     name: "sp-mail-connector.example.test",
+    getSocket: (_options, callback) => {
+      void (async () => {
+        try {
+          const socket = await connectPlainSocket(
+            connectHost,
+            input.port,
+            config.connectTimeoutMs,
+          );
+          const peer = socket.remoteAddress;
+          if (!peer) {
+            socket.destroy();
+            callback(
+              Object.assign(new Error("server address not allowed"), {
+                ssrfBlocked: true,
+              }),
+            );
+            return;
+          }
+          const peerCheck = assertConnectedPeerAllowed(input.host, peer, config);
+          if (!peerCheck.ok) {
+            socket.destroy();
+            callback(
+              Object.assign(new Error("server address not allowed"), {
+                ssrfBlocked: true,
+              }),
+            );
+            return;
+          }
+
+          if (input.security === "tls") {
+            const secureSocket = tls.connect({
+              socket,
+              servername: input.host,
+              rejectUnauthorized: true,
+            });
+            await new Promise<void>((resolve, reject) => {
+              secureSocket.once("secureConnect", () => resolve());
+              secureSocket.once("error", reject);
+            });
+            callback(null, { connection: secureSocket, secured: true });
+            return;
+          }
+
+          callback(null, { connection: socket });
+        } catch (err) {
+          callback(err instanceof Error ? err : new Error(String(err)));
+        }
+      })();
+    },
   });
 
   try {

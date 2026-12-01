@@ -4,7 +4,7 @@ services:
     environment:
       POSTGRES_DB: sp_mail_connector_test
       POSTGRES_USER: connector
-      POSTGRES_PASSWORD: connector
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-connector}
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U connector -d sp_mail_connector_test"]
       interval: 5s
@@ -38,10 +38,17 @@ services:
         condition: service_healthy
       mail:
         condition: service_healthy
+    networks:
+      default:
+        aliases:
+          - tester
     environment:
-      TEST_DATABASE_URL: postgres://connector:connector@postgres:5432/sp_mail_connector_test
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-connector}
+      TEST_DATABASE_URL: postgres://connector:${POSTGRES_PASSWORD:-connector}@postgres:5432/sp_mail_connector_test
       TEST_MAIL_HOST: mail
       TEST_IMAP_PORT: "3993"
+      TEST_IMAP_PLAIN_PORT: "3143"
       TEST_SMTP_PORT: "3465"
+      TEST_PROXY_HOST: tester
       CI: "true"
     command: ["bash", "-lc", "apt-get update && apt-get install -y --no-install-recommends python3 make g++ >/dev/null && npm ci && npm run test:integration"]

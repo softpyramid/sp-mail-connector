@@ -14,5 +14,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Config loader with startup refusals for missing, invalid, or sample encryption keys and for public use without HTTPS.
 - Operator `keygen` CLI and envelope encryption helpers for stored mailbox credentials.
 - Kysely schema migrations (SQLite and Postgres) for the seven core tables.
-- Planned: IMAP/SMTP connection test with SSRF guard (resolve once, connect to checked address), timeouts, fixed plain failure reasons, and redacted structured logging.
-- Planned: Dockerfile, compose test stack (Postgres + GreenMail), Dependabot, and GitHub Actions CI (typecheck, lint, unit and integration tests, canary, no-outbound check, gitleaks, audit, dependency review, CodeQL, Docker/Trivy).
+- IMAP/SMTP connection test with SSRF guard (resolve once, connect to checked address, peer check before auth), timeouts, fixed plain failure reasons, and redacted structured logging.
+- Dockerfile, compose test stack (Postgres + GreenMail), Dependabot, and GitHub Actions CI (typecheck, lint, unit and integration tests, canary, no-outbound check, gitleaks, audit, dependency review, CodeQL, Docker/Trivy).
