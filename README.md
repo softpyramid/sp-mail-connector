@@ -4,6 +4,18 @@ Open-source, self-hosted IMAP/SMTP mail MCP connector. It lets Grok Bot and othe
 
 **Status: In development, not yet usable.**
 
+## How it is run
+
+There is no Soft Pyramid-hosted service. Operators install the connector on their own servers. Grok Bot users add an operator's instance by its URL. Soft Pyramid holds no mail credentials. By default, no data is sent to Soft Pyramid.
+
+## Encryption key
+
+The operator supplies the encryption key at install. No key ships in this repo. The instance will not start without one. Credentials are encrypted with that key.
+
+## Limits
+
+The operator sets rate limits and related caps. Safe defaults ship with the software so a fresh install protects the mail server out of the box.
+
 ## Planned install (not available yet)
 
 This outline is planned only. It is not available yet.
@@ -12,9 +24,37 @@ This outline is planned only. It is not available yet.
 2. Set your own encryption key.
 3. Run it on your own server.
 4. Add a mailbox.
-5. Connect it in Grok Bot.
+5. Connect it in Grok Bot by pointing at the operator's instance URL.
 
-Credentials are encrypted with your key. Rate limits protect your mail server.
+## Planned (not available yet)
+
+Also planned, and not available yet:
+
+- HTTPS on the operator's own domain
+- An update path for operators
+- A privacy explainer for operators
+
+## Planned features
+
+- Read mail (folders, search, messages, attachments)
+- Send with safety checks (draft and reply first; send only with the user's OK)
+- Organize (mark, move, delete to Trash)
+- A provider compatibility matrix
+- Isolation between mailboxes and users within one instance
+
+## Not planned / out of scope
+
+- A Soft Pyramid-hosted service
+- Public sign-up
+- Plans or billing
+- A catalog listing
+
+## Open source practices
+
+- The full git history is secret-scanned
+- Security issues go through private reporting (see below)
+- Tests run on every change
+- No support is promised. Community help is best effort. The software is provided as is under the MIT License.
 
 ## Security
 
