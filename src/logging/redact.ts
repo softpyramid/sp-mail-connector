@@ -7,33 +7,73 @@ const EMAIL_RE = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
 /**
  * Query / key=value password params (URLs and libpq-style strings).
  * Matches password=, pass=, pwd=, sslpassword= (case-insensitive).
+ * Bounded character class keeps matching linear-time.
  */
 const KV_PASSWORD_RE =
   /([?&]|[\s;]|^)((?:password|pass|pwd|sslpassword)\s*=\s*)([^\s&#;]+)/gi;
 
+function isSchemeChar(ch: string): boolean {
+  return /[a-z0-9+.-]/i.test(ch);
+}
+
+function isSchemeStart(ch: string): boolean {
+  return /[a-z]/i.test(ch);
+}
+
 /**
- * Scrub URL userinfo. Userinfo runs to the LAST @ before the host so passwords
- * may contain @ or be percent-encoded; empty user (:pass@host) is allowed.
+ * Scrub URL userinfo in linear time. Userinfo runs to the LAST @ before the
+ * host so passwords may contain @ or be percent-encoded; empty user (:pass@host)
+ * is allowed. Avoids polynomial regex backtracking (CodeQL).
  */
 function redactUrlAuthority(value: string): string {
-  return value.replace(
-    /([a-z][a-z0-9+.-]*:\/\/)([^/?#\s]*)/gi,
-    (full, scheme: string, authority: string) => {
-      const lastAt = authority.lastIndexOf("@");
-      if (lastAt === -1) {
-        return full;
+  let result = "";
+  let i = 0;
+  while (i < value.length) {
+    const schemeSep = value.indexOf("://", i);
+    if (schemeSep === -1) {
+      result += value.slice(i);
+      break;
+    }
+
+    let schemeStart = schemeSep;
+    while (schemeStart > i && isSchemeChar(value[schemeStart - 1]!)) {
+      schemeStart -= 1;
+    }
+    if (schemeStart >= schemeSep || !isSchemeStart(value[schemeStart]!)) {
+      result += value.slice(i, schemeSep + 3);
+      i = schemeSep + 3;
+      continue;
+    }
+
+    result += value.slice(i, schemeSep + 3);
+    const authStart = schemeSep + 3;
+    let authEnd = authStart;
+    while (authEnd < value.length) {
+      const ch = value[authEnd]!;
+      if (ch === "/" || ch === "?" || ch === "#" || ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
+        break;
       }
+      authEnd += 1;
+    }
+
+    const authority = value.slice(authStart, authEnd);
+    const lastAt = authority.lastIndexOf("@");
+    if (lastAt === -1) {
+      result += authority;
+    } else {
       const userinfo = authority.slice(0, lastAt);
       const hostPort = authority.slice(lastAt + 1);
       const colon = userinfo.indexOf(":");
       if (colon === -1) {
-        // user@host with no password — leave unchanged
-        return full;
+        result += authority;
+      } else {
+        const user = userinfo.slice(0, colon);
+        result += `${user}:[REDACTED]@${hostPort}`;
       }
-      const user = userinfo.slice(0, colon);
-      return `${scheme}${user}:[REDACTED]@${hostPort}`;
-    },
-  );
+    }
+    i = authEnd;
+  }
+  return result;
 }
 
 export function redactString(value: string): string {
