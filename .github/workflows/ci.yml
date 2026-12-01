@@ -89,9 +89,6 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # Dependency graph must be enabled by the repo owner (no agent repo-settings changes).
-    # Until then this job reports and continues; npm audit above still enforces high vulns.
-    continue-on-error: true
     permissions:
       contents: read
       pull-requests: read
@@ -101,12 +98,13 @@ jobs:
 
       - name: Dependency review
         id: review
+        continue-on-error: true
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
 
       - name: Note when Dependency graph is unavailable
-        if: failure()
+        if: steps.review.outcome != 'success'
         run: |
-          echo "Dependency review returned Forbidden or failed."
+          echo "Dependency review unavailable or failed (often Forbidden until Dependency graph is enabled)."
           echo "Owner action needed: enable Dependency graph / Dependency review for this public repo."
           echo "npm audit --audit-level=high still runs in the unit job."
 

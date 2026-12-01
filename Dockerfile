@@ -16,9 +16,16 @@ RUN npm run build \
 FROM node:22.21.0-bookworm-slim@sha256:f9f7f95dcf1f007b007c4dcd44ea8f7773f931b71dc79d57c216e731c87a090b AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
+# Runtime needs node only. Remove bundled npm/npx so Trivy does not flag
+# vulnerable node-tar copies shipped inside the base image's npm tree.
 RUN groupadd --gid 10001 connector \
   && useradd --uid 10001 --gid 10001 --home-dir /app --shell /usr/sbin/nologin connector \
   && mkdir -p /data \
+  && rm -rf /usr/local/lib/node_modules/npm \
+       /usr/local/lib/node_modules/corepack \
+       /usr/local/bin/npm \
+       /usr/local/bin/npx \
+       /usr/local/bin/corepack \
   && chown -R connector:connector /app /data
 COPY --from=build --chown=connector:connector /app/package.json /app/package-lock.json ./
 COPY --from=build --chown=connector:connector /app/node_modules ./node_modules
