@@ -51,7 +51,7 @@ Also planned, and not available yet:
 
 ## Open source practices
 
-- The full git history was secret-scanned before it was made public; automated scanning is planned.
+- The full git history has been secret-scanned (no leaks found); automated scanning is planned.
 - Security issues go through private reporting (see below)
 - Automated tests will run on every change (planned; CI is set up and runs once code lands).
 - No support is promised. Community help is best effort. The software is provided as is under the MIT License.
