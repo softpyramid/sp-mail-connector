@@ -10,23 +10,86 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  ci:
+  unit:
+    name: typecheck-lint-unit
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-      - name: Install, lint, test (runs once package.json exists)
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm run test:unit
+
+      - name: Log canary and no-outbound
+        run: npx vitest run tests/integration/log-canary.test.ts tests/integration/no-outbound.test.ts
+
+      - name: npm audit
+        run: npm audit --audit-level=high
+
+  gitleaks:
+    name: gitleaks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Install gitleaks
         run: |
-          if [ -f package.json ]; then
-            if [ -f package-lock.json ]; then npm ci; else npm install; fi
-            npm run --if-present lint
-            npm run --if-present typecheck
-            npm test --if-present
-            npm run --if-present build
-          else
-            echo "No package.json yet. Empty default branch; CI is ready for the first PR."
-          fi
+          curl -sSL -o /tmp/gitleaks.tgz https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          tar -xzf /tmp/gitleaks.tgz -C /tmp gitleaks
+          sudo mv /tmp/gitleaks /usr/local/bin/gitleaks
+          gitleaks version
+
+      - name: Run gitleaks on full history
+        run: gitleaks detect --source . -v
+
+  ci:
+    name: ci
+    runs-on: ubuntu-latest
+    if: always()
+    needs:
+      - unit
+      - gitleaks
+    steps:
+      - name: Require all CI jobs to succeed
+        run: |
+          set -euo pipefail
+          echo "unit=${{ needs.unit.result }}"
+          echo "gitleaks=${{ needs.gitleaks.result }}"
+          failed=0
+          for result in "${{ needs.unit.result }}" "${{ needs.gitleaks.result }}"; do
+            if [ "$result" = "failure" ] || [ "$result" = "cancelled" ]; then
+              echo "Required job ended with $result"
+              failed=1
+            elif [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
+              echo "Required job ended with unexpected result $result"
+              failed=1
+            fi
+          done
+          exit "$failed"
