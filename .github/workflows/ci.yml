@@ -159,3 +159,43 @@ jobs:
       - name: Trivy image scan
         run: |
           trivy image --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed --no-progress sp-mail-connector:ci
+
+  ci:
+    name: ci
+    runs-on: ubuntu-latest
+    if: always()
+    needs:
+      - unit
+      - integration
+      - gitleaks
+      - dependency-review
+      - codeql
+      - docker
+    steps:
+      - name: Require all CI jobs to succeed
+        run: |
+          set -euo pipefail
+          echo "unit=${{ needs.unit.result }}"
+          echo "integration=${{ needs.integration.result }}"
+          echo "gitleaks=${{ needs.gitleaks.result }}"
+          echo "dependency-review=${{ needs.dependency-review.result }}"
+          echo "codeql=${{ needs.codeql.result }}"
+          echo "docker=${{ needs.docker.result }}"
+          failed=0
+          for result in \
+            "${{ needs.unit.result }}" \
+            "${{ needs.integration.result }}" \
+            "${{ needs.gitleaks.result }}" \
+            "${{ needs.dependency-review.result }}" \
+            "${{ needs.codeql.result }}" \
+            "${{ needs.docker.result }}"
+          do
+            if [ "$result" = "failure" ] || [ "$result" = "cancelled" ]; then
+              echo "Required job ended with $result"
+              failed=1
+            elif [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
+              echo "Required job ended with unexpected result $result"
+              failed=1
+            fi
+          done
+          exit "$failed"
