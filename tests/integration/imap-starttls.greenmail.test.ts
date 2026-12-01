@@ -1,4 +1,5 @@
 import net from "node:net";
+import { networkInterfaces } from "node:os";
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../../src/config/load-config.js";
 import { generateOperatorKey } from "../../src/crypto/keys.js";
@@ -6,15 +7,25 @@ import { createLogger } from "../../src/logging/logger.js";
 import { runConnectionTest } from "../../src/mail/connection-test.js";
 
 const greenmailHost = process.env.TEST_MAIL_HOST;
-const proxyAdvertiseHost = process.env.TEST_PROXY_HOST;
-const run = Boolean(greenmailHost && proxyAdvertiseHost);
+const run = Boolean(greenmailHost);
+
+function nonLoopbackIpv4(): string {
+  for (const entries of Object.values(networkInterfaces())) {
+    for (const entry of entries ?? []) {
+      if (entry.family === "IPv4" && !entry.internal) {
+        return entry.address;
+      }
+    }
+  }
+  throw new Error("no non-loopback IPv4 address for capturing proxy");
+}
 
 /**
  * Capturing TCP proxy: records whether AUTH/LOGIN bytes appear on the wire
  * toward GreenMail's plain IMAP port while the client requires STARTTLS.
  *
- * Listens on all interfaces; clients connect via TEST_PROXY_HOST (compose DNS
- * alias for this container) so SSRF sees a private allowlisted hostname, not loopback.
+ * Clients connect via this container's private IPv4 (allowlisted) so SSRF
+ * does not see loopback.
  */
 async function withCapturingProxy(
   upstreamHost: string,
@@ -69,18 +80,19 @@ describe.runIf(run)("IMAP STARTTLS against GreenMail plain IMAP", () => {
   it("returns security mismatch and sends no AUTH/LOGIN", async () => {
     const plainImapPort = Number(process.env.TEST_IMAP_PLAIN_PORT ?? "3143");
     const secret = "password-example-test";
+    const proxyHost = nonLoopbackIpv4();
 
     // GreenMail does not implement IMAP STARTTLS. Requiring STARTTLS against the
     // plain IMAP port must fail before credentials are sent.
     const capture = await withCapturingProxy(
       greenmailHost!,
       plainImapPort,
-      proxyAdvertiseHost!,
-      async (proxyHost, proxyPort) => {
+      proxyHost,
+      async (host, proxyPort) => {
         const { config } = loadConfig({
           PUBLIC_URL: "https://mail-connector.example.com",
           ENCRYPTION_KEY: generateOperatorKey(),
-          MAIL_HOST_ALLOWLIST: `${proxyHost},${greenmailHost}`,
+          MAIL_HOST_ALLOWLIST: `${host},${greenmailHost}`,
           MAIL_EXTRA_PORTS: `${proxyPort},3025,3143,3465,3993`,
         });
         const log = createLogger("error");
@@ -88,7 +100,7 @@ describe.runIf(run)("IMAP STARTTLS against GreenMail plain IMAP", () => {
         const result = await runConnectionTest(
           {
             imap: {
-              host: proxyHost,
+              host,
               port: proxyPort,
               security: "starttls",
               username: "user@example.test",
