@@ -9,7 +9,7 @@ const greenmailHost = process.env.TEST_MAIL_HOST;
 const run = Boolean(greenmailHost);
 
 describe.runIf(run)("connection test against GreenMail", () => {
-  it("maps failures to the fixed reason list without echoing secrets", async () => {
+  it("maps a wrong IMAP password to wrong username or password", async () => {
     const { config } = loadConfig({
       PUBLIC_URL: "https://mail-connector.example.com",
       ENCRYPTION_KEY: generateOperatorKey(),
@@ -34,6 +34,49 @@ describe.runIf(run)("connection test against GreenMail", () => {
           port: Number(process.env.TEST_SMTP_PORT ?? "3465"),
           security: "tls",
           username: "user@example.test",
+          password: "password-example-test",
+        },
+        insecureConfirmed: true,
+      },
+      config,
+      log,
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.failure.protocol).toBe("imap");
+      expect(result.failure.reason).toBe("wrong username or password");
+      expect(CONNECTION_FAILURE_REASONS).toContain(result.failure.reason);
+      const serialized = JSON.stringify(result);
+      expect(serialized).not.toContain(secret);
+      expect(serialized).not.toMatch(/\d+\.\d+\.\d+\.\d+/);
+    }
+  });
+
+  it("maps a wrong SMTP password to wrong username or password", async () => {
+    const { config } = loadConfig({
+      PUBLIC_URL: "https://mail-connector.example.com",
+      ENCRYPTION_KEY: generateOperatorKey(),
+      MAIL_HOST_ALLOWLIST: greenmailHost,
+      MAIL_EXTRA_PORTS: "3025,3143,3465,3993",
+    });
+
+    const log = createLogger("error");
+    const secret = "password-example-test-wrong-smtp";
+    const result = await runConnectionTest(
+      {
+        imap: {
+          host: greenmailHost!,
+          port: Number(process.env.TEST_IMAP_PORT ?? "3993"),
+          security: "tls",
+          username: "user@example.test",
+          password: "password-example-test",
+        },
+        smtp: {
+          host: greenmailHost!,
+          port: Number(process.env.TEST_SMTP_PORT ?? "3465"),
+          security: "tls",
+          username: "user@example.test",
           password: secret,
         },
         insecureConfirmed: true,
@@ -44,10 +87,10 @@ describe.runIf(run)("connection test against GreenMail", () => {
 
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      expect(CONNECTION_FAILURE_REASONS).toContain(result.failure.reason);
+      expect(result.failure.protocol).toBe("smtp");
+      expect(result.failure.reason).toBe("wrong username or password");
       const serialized = JSON.stringify(result);
       expect(serialized).not.toContain(secret);
-      expect(serialized).not.toMatch(/\d+\.\d+\.\d+\.\d+/);
     }
   });
 });

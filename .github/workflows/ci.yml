@@ -169,6 +169,49 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Verify CLI entrypoint in image
+        run: |
+          set -euo pipefail
+          docker run --rm --entrypoint node sp-mail-connector:ci dist/cli.js --help | tee /tmp/cli-help.txt
+          grep -q 'sp-mail-connector <command>' /tmp/cli-help.txt
+
+      - name: Run image and curl /healthz
+        run: |
+          set -euo pipefail
+          KEY="$(openssl rand -base64 32)"
+          docker network create sp-mail-ci-net
+          docker run -d --name sp-mail-ci-pg --network sp-mail-ci-net \
+            -e POSTGRES_DB=sp_mail_connector \
+            -e POSTGRES_USER=connector \
+            -e POSTGRES_PASSWORD=ci-healthz-secret \
+            postgres:16.9-alpine@sha256:7c688148e5e156d0e86df7ba8ae5a05a2386aaec1e2ad8e6d11bdf10504b1fb7
+          for i in $(seq 1 30); do
+            if docker exec sp-mail-ci-pg pg_isready -U connector -d sp_mail_connector >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          docker run -d --name sp-mail-ci-app --network sp-mail-ci-net -p 127.0.0.1:18080:8080 \
+            -e PUBLIC_URL=https://mail-connector.example.com \
+            -e ENCRYPTION_KEY="$KEY" \
+            -e DATABASE_URL=postgres://connector:ci-healthz-secret@sp-mail-ci-pg:5432/sp_mail_connector \
+            -e AUTO_MIGRATE=true \
+            -e LOG_LEVEL=info \
+            sp-mail-connector:ci
+          ok=0
+          for i in $(seq 1 45); do
+            if curl -fsS http://127.0.0.1:18080/healthz | tee /tmp/healthz.json; then
+              echo "docker /healthz ok"
+              ok=1
+              break
+            fi
+            sleep 1
+          done
+          docker logs sp-mail-ci-app || true
+          docker rm -f sp-mail-ci-app sp-mail-ci-pg || true
+          docker network rm sp-mail-ci-net || true
+          test "$ok" = "1"
+
       - name: Install Trivy
         run: |
           set -euo pipefail

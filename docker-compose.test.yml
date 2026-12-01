@@ -17,7 +17,7 @@ services:
       GREENMAIL_OPTS: >-
         -Dgreenmail.setup.test.all
         -Dgreenmail.hostname=0.0.0.0
-        -Dgreenmail.users=user@example.test:password-example-test
+        -Dgreenmail.users=user:password-example-test@example.test
     healthcheck:
       test:
         [

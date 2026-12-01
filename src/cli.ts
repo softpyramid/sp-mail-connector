@@ -46,6 +46,8 @@ async function main(argv: string[]): Promise<void> {
       return;
     }
     case "help":
+    case "--help":
+    case "-h":
     case undefined: {
       process.stdout.write(
         [

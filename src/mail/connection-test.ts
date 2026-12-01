@@ -9,10 +9,12 @@ import {
   success,
   type ConnectionFailure,
   type ConnectionTestResult,
-  type MailProtocol,
 } from "./failure-reasons.js";
+import { mapConnectionError } from "./map-error.js";
 import { requiresInsecureConfirmation, type MailSecurity } from "./security.js";
 import { assertConnectedPeerAllowed, resolveAndGuardHost } from "./ssrf.js";
+
+export { mapConnectionError } from "./map-error.js";
 
 export type MailEndpointInput = {
   host: string;
@@ -27,97 +29,6 @@ export type ConnectionTestInput = {
   smtp: MailEndpointInput;
   insecureConfirmed: boolean;
 };
-
-function mapErrorToReason(
-  protocol: MailProtocol,
-  host: string,
-  port: number,
-  security: MailSecurity,
-  error: unknown,
-): ConnectionFailure {
-  const message =
-    error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
-  const code =
-    typeof error === "object" && error && "code" in error
-      ? String((error as { code?: unknown }).code ?? "").toLowerCase()
-      : "";
-  const responseCode =
-    typeof error === "object" && error && "responseCode" in error
-      ? Number((error as { responseCode?: unknown }).responseCode)
-      : undefined;
-
-  if (
-    message.includes("server address not allowed") ||
-    (typeof error === "object" && error && "ssrfBlocked" in error)
-  ) {
-    return failure(protocol, host, port, "server address not allowed");
-  }
-  if (code === "enetunreach" || code === "econnrefused" || message.includes("econnrefused")) {
-    return failure(protocol, host, port, "connection refused or port blocked");
-  }
-  if (
-    code === "enotfound" ||
-    message.includes("getaddrinfo") ||
-    message.includes("enotfound")
-  ) {
-    return failure(protocol, host, port, "host not found");
-  }
-  if (
-    code === "etimedout" ||
-    code === "timeout" ||
-    message.includes("timeout") ||
-    message.includes("timed out")
-  ) {
-    return failure(protocol, host, port, "timed out");
-  }
-  if (
-    message.includes("certificate") ||
-    message.includes("hostname/ip does not match") ||
-    code === "err_tls_cert_altname_invalid"
-  ) {
-    return failure(protocol, host, port, "certificate not valid for this host");
-  }
-  if (
-    message.includes("does not support starttls") ||
-    message.includes("wrong version number") ||
-    message.includes("ssl routines") ||
-    (message.includes("tls") && message.includes("plain")) ||
-    (security === "none" && message.includes("ssl")) ||
-    (typeof error === "object" && error && "tlsFailed" in error)
-  ) {
-    return failure(protocol, host, port, "security mismatch");
-  }
-  if (
-    message.includes("app password") ||
-    message.includes("application-specific") ||
-    message.includes("application password")
-  ) {
-    return failure(protocol, host, port, "server requires an app password");
-  }
-  if (
-    message.includes("basic auth") ||
-    message.includes("authentication disabled") ||
-    message.includes("auth disabled") ||
-    message.includes("smtpauthdisabled")
-  ) {
-    return failure(protocol, host, port, "login disabled by provider");
-  }
-  if (
-    message.includes("invalid credentials") ||
-    message.includes("authentication failed") ||
-    message.includes("auth failed") ||
-    message.includes("login failed") ||
-    message.includes("authenticate") ||
-    responseCode === 535
-  ) {
-    return failure(protocol, host, port, "wrong username or password");
-  }
-
-  if (message.includes("connect") || message.includes("socket")) {
-    return failure(protocol, host, port, "connection refused or port blocked");
-  }
-  return failure(protocol, host, port, "timed out");
-}
 
 async function withTimeout<T>(
   promise: Promise<T>,
@@ -256,7 +167,7 @@ async function testImap(
     } catch {
       // ignore
     }
-    return mapErrorToReason("imap", input.host, input.port, input.security, error);
+    return mapConnectionError("imap", input.host, input.port, input.security, error);
   } finally {
     try {
       client.close();
@@ -364,7 +275,7 @@ async function testSmtp(
     });
     return success("smtp", input.host, input.port);
   } catch (error) {
-    return mapErrorToReason("smtp", input.host, input.port, input.security, error);
+    return mapConnectionError("smtp", input.host, input.port, input.security, error);
   } finally {
     transporter.close();
   }

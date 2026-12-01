@@ -13,6 +13,7 @@ export const CONNECTION_FAILURE_REASONS = [
   "login disabled by provider",
   "port not allowed",
   "server address not allowed",
+  "unexpected error",
 ] as const;
 
 export type ConnectionFailureReason = (typeof CONNECTION_FAILURE_REASONS)[number];
@@ -69,6 +70,8 @@ const HINTS: Record<ConnectionFailureReason, string> = {
     "That port is not on the allowed list. Ask the operator to add it via MAIL_EXTRA_PORTS if needed.",
   "server address not allowed":
     "That server address is blocked by policy. Ask the operator about MAIL_HOST_ALLOWLIST.",
+  "unexpected error":
+    "The mail server returned an unexpected error. Try again or check the server settings.",
 };
 
 export function failure(
