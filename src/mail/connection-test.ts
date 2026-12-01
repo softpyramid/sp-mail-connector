@@ -76,7 +76,7 @@ function connectPlainSocket(
   });
 }
 
-async function testImap(
+export async function testImap(
   input: MailEndpointInput,
   config: AppConfig,
   log: Logger,
@@ -177,7 +177,7 @@ async function testImap(
   }
 }
 
-async function testSmtp(
+export async function testSmtp(
   input: MailEndpointInput,
   config: AppConfig,
   log: Logger,
