@@ -1,0 +1,53 @@
+import { describe, expect, it } from "vitest";
+import { loadConfig } from "../../src/config/load-config.js";
+import { generateOperatorKey } from "../../src/crypto/keys.js";
+import { createLogger } from "../../src/logging/logger.js";
+import { runConnectionTest } from "../../src/mail/connection-test.js";
+import { CONNECTION_FAILURE_REASONS } from "../../src/mail/failure-reasons.js";
+
+const greenmailHost = process.env.TEST_MAIL_HOST;
+const run = Boolean(greenmailHost);
+
+describe.runIf(run)("connection test against GreenMail", () => {
+  it("maps failures to the fixed reason list without echoing secrets", async () => {
+    const { config } = loadConfig({
+      PUBLIC_URL: "https://mail-connector.example.com",
+      ENCRYPTION_KEY: generateOperatorKey(),
+      // mail is a compose DNS name on a private network; allowlist bypasses private only.
+      MAIL_HOST_ALLOWLIST: greenmailHost,
+      MAIL_EXTRA_PORTS: "3025,3143,3465,3993",
+    });
+
+    const log = createLogger("error");
+    const secret = "password-example-test-wrong";
+    const result = await runConnectionTest(
+      {
+        imap: {
+          host: greenmailHost!,
+          port: Number(process.env.TEST_IMAP_PORT ?? "3993"),
+          security: "tls",
+          username: "user@example.test",
+          password: secret,
+        },
+        smtp: {
+          host: greenmailHost!,
+          port: Number(process.env.TEST_SMTP_PORT ?? "3465"),
+          security: "tls",
+          username: "user@example.test",
+          password: secret,
+        },
+        insecureConfirmed: true,
+      },
+      config,
+      log,
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(CONNECTION_FAILURE_REASONS).toContain(result.failure.reason);
+      const serialized = JSON.stringify(result);
+      expect(serialized).not.toContain(secret);
+      expect(serialized).not.toMatch(/\d+\.\d+\.\d+\.\d+/);
+    }
+  });
+});

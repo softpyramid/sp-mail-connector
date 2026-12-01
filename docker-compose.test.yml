@@ -1,0 +1,47 @@
+services:
+  postgres:
+    image: postgres:16.9-alpine@sha256:7c688148e5e156d0e86df7ba8ae5a05a2386aaec1e2ad8e6d11bdf10504b1fb7
+    environment:
+      POSTGRES_DB: sp_mail_connector_test
+      POSTGRES_USER: connector
+      POSTGRES_PASSWORD: connector
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U connector -d sp_mail_connector_test"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  mail:
+    image: greenmail/standalone:2.1.3@sha256:d6db42a4fc258fec0948b1ae7b579fd06947cc92087c162ec0597972a6c36850
+    environment:
+      GREENMAIL_OPTS: >-
+        -Dgreenmail.setup.test.all
+        -Dgreenmail.hostname=0.0.0.0
+        -Dgreenmail.users=user@example.test:password-example-test
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "bash -c 'exec 3<>/dev/tcp/127.0.0.1/3025'",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  tester:
+    image: node:22.21.0-bookworm-slim@sha256:f9f7f95dcf1f007b007c4dcd44ea8f7773f931b71dc79d57c216e731c87a090b
+    working_dir: /app
+    volumes:
+      - ./:/app
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mail:
+        condition: service_healthy
+    environment:
+      TEST_DATABASE_URL: postgres://connector:connector@postgres:5432/sp_mail_connector_test
+      TEST_MAIL_HOST: mail
+      TEST_IMAP_PORT: "3993"
+      TEST_SMTP_PORT: "3465"
+      CI: "true"
+    command: ["bash", "-lc", "apt-get update && apt-get install -y --no-install-recommends python3 make g++ >/dev/null && npm ci && npm run test:integration"]
