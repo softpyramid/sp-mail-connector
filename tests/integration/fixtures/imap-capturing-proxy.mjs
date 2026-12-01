@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+/* eslint-env node */
 /**
  * Minimal TCP proxy that forwards to GreenMail plain IMAP and records whether
  * AUTHENTICATE/LOGIN appear on the client→server path.
