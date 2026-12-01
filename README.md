@@ -23,8 +23,8 @@ This outline is planned only. It is not available yet.
 1. Get the code.
 2. Set your own encryption key.
 3. Run it on your own server.
-4. Add a mailbox.
-5. Connect it in Grok Bot by pointing at the operator's instance URL.
+4. Connect it in Grok Bot by pointing at the operator's instance URL.
+5. Add a mailbox.
 
 ## Planned (not available yet)
 
@@ -53,7 +53,7 @@ Also planned, and not available yet:
 
 - The full git history is secret-scanned
 - Security issues go through private reporting (see below)
-- Tests run on every change
+- Planned: tests will run on every change
 - No support is promised. Community help is best effort. The software is provided as is under the MIT License.
 
 ## Security
