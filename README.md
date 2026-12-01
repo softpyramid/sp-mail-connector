@@ -1,6 +1,6 @@
 # sp-mail-connector
 
-Open-source, self-hosted IMAP/SMTP mail MCP connector. It lets Grok Bot and other MCP clients list folders, search, read messages and attachments, draft, reply, mark, and move. Sending is a separate step that needs the user's OK. Delete moves messages to Trash.
+Open-source, self-hosted IMAP/SMTP mail MCP connector. It is being built to let Grok Bot and other MCP clients list folders, search, read messages and attachments, draft, reply, mark, and move. Sending is a separate step that needs the user's OK. Delete moves messages to Trash.
 
 **Status: In development, not yet usable.**
 
@@ -10,11 +10,11 @@ There is no Soft Pyramid-hosted service. Operators install the connector on thei
 
 ## Encryption key
 
-The operator supplies the encryption key at install. No key ships in this repo. The instance will not start without one. Credentials are encrypted with that key.
+The operator will supply the encryption key at install. No key ships in this repo. The instance will not start without one. Credentials will be encrypted with that key.
 
 ## Limits
 
-The operator sets rate limits and related caps. Safe defaults ship with the software so a fresh install protects the mail server out of the box.
+The operator will set rate limits and related caps. Safe defaults are planned so a fresh install protects the mail server out of the box.
 
 ## Planned install (not available yet)
 
@@ -51,9 +51,9 @@ Also planned, and not available yet:
 
 ## Open source practices
 
-- The full git history is secret-scanned
+- The full git history was secret-scanned before it was made public; automated scanning is planned.
 - Security issues go through private reporting (see below)
-- Planned: tests will run on every change
+- Automated tests will run on every change (planned; CI is set up and runs once code lands).
 - No support is promised. Community help is best effort. The software is provided as is under the MIT License.
 
 ## Security
