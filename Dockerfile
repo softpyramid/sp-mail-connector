@@ -4,6 +4,7 @@
 FROM node:22.21.0-bookworm-slim@sha256:f9f7f95dcf1f007b007c4dcd44ea8f7773f931b71dc79d57c216e731c87a090b AS build
 WORKDIR /app
 RUN apt-get update \
+  && apt-get upgrade -y \
   && apt-get install -y --no-install-recommends python3 make g++ \
   && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json ./
@@ -16,9 +17,12 @@ RUN npm run build \
 FROM node:22.21.0-bookworm-slim@sha256:f9f7f95dcf1f007b007c4dcd44ea8f7773f931b71dc79d57c216e731c87a090b AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
-# Runtime needs node only. Remove bundled npm/npx so Trivy does not flag
-# vulnerable node-tar copies shipped inside the base image's npm tree.
-RUN groupadd --gid 10001 connector \
+# Apply Debian security updates, then drop npm/npx/corepack (runtime needs node only).
+RUN apt-get update \
+  && apt-get upgrade -y \
+  && apt-get purge -y --auto-remove \
+  && rm -rf /var/lib/apt/lists/* \
+  && groupadd --gid 10001 connector \
   && useradd --uid 10001 --gid 10001 --home-dir /app --shell /usr/sbin/nologin connector \
   && mkdir -p /data \
   && rm -rf /usr/local/lib/node_modules/npm \
