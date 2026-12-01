@@ -10,11 +10,20 @@ import {
   type ConnectionFailure,
   type ConnectionTestResult,
 } from "./failure-reasons.js";
-import { mapConnectionError } from "./map-error.js";
+import { mapAndLogConnectionError } from "./map-error.js";
 import { requiresInsecureConfirmation, type MailSecurity } from "./security.js";
 import { assertConnectedPeerAllowed, resolveAndGuardHost } from "./ssrf.js";
 
-export { mapConnectionError } from "./map-error.js";
+export { mapConnectionError, mapAndLogConnectionError } from "./map-error.js";
+
+export type ConnectionTestHooks = {
+  /**
+   * Persistence hook for later slices. Must never run on a failed test (AC-1.3).
+   * Slice A does not call this on success either; tests inject it to prove the
+   * failure path does not save.
+   */
+  saveConnection?: (input: ConnectionTestInput) => Promise<void>;
+};
 
 export type MailEndpointInput = {
   host: string;
@@ -167,7 +176,14 @@ export async function testImap(
     } catch {
       // ignore
     }
-    return mapConnectionError("imap", input.host, input.port, input.security, error);
+    return mapAndLogConnectionError(
+      log,
+      "imap",
+      input.host,
+      input.port,
+      input.security,
+      error,
+    );
   } finally {
     try {
       client.close();
@@ -275,29 +291,46 @@ export async function testSmtp(
     });
     return success("smtp", input.host, input.port);
   } catch (error) {
-    return mapConnectionError("smtp", input.host, input.port, input.security, error);
+    return mapAndLogConnectionError(
+      log,
+      "smtp",
+      input.host,
+      input.port,
+      input.security,
+      error,
+    );
   } finally {
     transporter.close();
   }
 }
 
+export type ConnectionTestOptions = ConnectionTestHooks & {
+  /** Test doubles for protocol steps (unit tests). */
+  testImapFn?: typeof testImap;
+  testSmtpFn?: typeof testSmtp;
+};
+
 /**
  * Runs IMAP (login + LIST) and SMTP (EHLO + AUTH, no mail sent).
- * Saves nothing. Returns one fixed failure reason on error (AC-1.2, AC-1.3).
+ * Saves nothing on failure (AC-1.3). Returns one fixed failure reason on error (AC-1.2).
  * Security "none" requires insecureConfirmed before a successful result can be saved (AC-1.6).
  */
 export async function runConnectionTest(
   input: ConnectionTestInput,
   config: AppConfig,
   log: Logger,
+  options: ConnectionTestOptions = {},
 ): Promise<ConnectionTestResult> {
   const insecureConfirmationRequired = requiresInsecureConfirmation(
     input.imap.security,
     input.smtp.security,
   );
+  const runImap = options.testImapFn ?? testImap;
+  const runSmtp = options.testSmtpFn ?? testSmtp;
 
-  const imapResult = await testImap(input.imap, config, log);
+  const imapResult = await runImap(input.imap, config, log);
   if (!imapResult.ok) {
+    // AC-1.3: nothing is saved on this failure path.
     return {
       ok: false,
       failure: imapResult,
@@ -305,8 +338,9 @@ export async function runConnectionTest(
     };
   }
 
-  const smtpResult = await testSmtp(input.smtp, config, log);
+  const smtpResult = await runSmtp(input.smtp, config, log);
   if (!smtpResult.ok) {
+    // AC-1.3: nothing is saved on this failure path.
     return {
       ok: false,
       failure: smtpResult,
@@ -328,6 +362,11 @@ export async function runConnectionTest(
           "Security is set to none. Confirm that the password may travel unencrypted before saving.",
       },
     };
+  }
+
+  // Slice A does not persist yet; callers may wire saveConnection in a later slice.
+  if (options.saveConnection) {
+    await options.saveConnection(input);
   }
 
   return {

@@ -71,8 +71,11 @@ const HINTS: Record<ConnectionFailureReason, string> = {
   "server address not allowed":
     "That server address is blocked by policy. Ask the operator about MAIL_HOST_ALLOWLIST.",
   "unexpected error":
-    "The mail server returned an unexpected error. Try again or check the server settings.",
+    "Something went wrong while checking this server. Try again in a few minutes. If it keeps happening, ask whoever runs this connector to check its logs.",
 };
+
+/** Exact DN-8 hint for unexpected connection-test failures. */
+export const UNEXPECTED_ERROR_HINT = HINTS["unexpected error"];
 
 export function failure(
   protocol: MailProtocol,

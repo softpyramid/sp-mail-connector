@@ -10,6 +10,11 @@ import type { Database } from "./types.js";
 
 export type Db = Kysely<Database>;
 
+export type PgPoolErrorHandlerOptions = {
+  /** Passed through the redaction layer (scrubs user:pass@ in URLs). */
+  connectionString?: string;
+};
+
 /**
  * Idle client errors must be handled or Node treats them as uncaught and exits.
  * Log with redaction and keep the process alive (D3).
@@ -17,11 +22,15 @@ export type Db = Kysely<Database>;
 export function attachPgPoolErrorHandler(
   pool: pg.Pool,
   log: Logger = createLogger("error", { component: "pg-pool" }),
+  options: PgPoolErrorHandlerOptions = {},
 ): void {
   pool.on("error", (err) => {
     log.error("postgres pool error", {
       err: err.message,
       code: "code" in err ? String((err as { code?: unknown }).code ?? "") : "",
+      ...(options.connectionString
+        ? { connectionString: options.connectionString }
+        : {}),
     });
   });
 }
@@ -40,7 +49,7 @@ export function createDb(config: AppConfig, log?: Logger): Db {
   }
 
   const pool = new pg.Pool({ connectionString: config.databaseUrl });
-  attachPgPoolErrorHandler(pool, log);
+  attachPgPoolErrorHandler(pool, log, { connectionString: config.databaseUrl });
   return new Kysely<Database>({
     dialect: new PostgresDialect({ pool }),
   });

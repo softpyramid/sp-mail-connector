@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createLogger } from "../../src/logging/logger.js";
-import { containsCanary, redactValue } from "../../src/logging/redact.js";
+import { containsCanary, redactString, redactValue } from "../../src/logging/redact.js";
 
 describe("redaction", () => {
   it("redacts passwords, tokens, subjects, bodies and addresses", () => {
@@ -20,6 +20,16 @@ describe("redaction", () => {
     expect(redacted.address).toBe("[REDACTED]");
     expect(String(redacted.note)).toContain("[REDACTED]");
     expect(String(redacted.note)).not.toContain("abc.def");
+  });
+
+  it("scrubs user:pass@ credentials in postgres and other URLs", () => {
+    const secret = "url-CaNaRy-pass-9xq2";
+    const redacted = redactString(
+      `db=${`postgres://connector:${secret}@db.example.test:5432/app`} other=mysql://root:${secret}@127.0.0.1/db`,
+    );
+    expect(containsCanary(redacted, secret)).toBe(false);
+    expect(redacted).toContain("postgres://connector:[REDACTED]@db.example.test:5432/app");
+    expect(redacted).toContain("mysql://root:[REDACTED]@127.0.0.1/db");
   });
 
   it("detects a canary password in log output", () => {

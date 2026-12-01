@@ -175,7 +175,7 @@ jobs:
           docker run --rm --entrypoint node sp-mail-connector:ci dist/cli.js --help | tee /tmp/cli-help.txt
           grep -q 'sp-mail-connector <command>' /tmp/cli-help.txt
 
-      - name: Run image and curl /healthz
+      - name: Run image and curl /healthz and /readyz
         run: |
           set -euo pipefail
           KEY="$(openssl rand -base64 32)"
@@ -207,10 +207,22 @@ jobs:
             fi
             sleep 1
           done
+          test "$ok" = "1"
+          ready_ok=0
+          for i in $(seq 1 45); do
+            code="$(curl -sS -o /tmp/readyz.json -w '%{http_code}' http://127.0.0.1:18080/readyz || true)"
+            if [ "$code" = "200" ]; then
+              cat /tmp/readyz.json
+              echo "docker /readyz ok"
+              ready_ok=1
+              break
+            fi
+            sleep 1
+          done
           docker logs sp-mail-ci-app || true
           docker rm -f sp-mail-ci-app sp-mail-ci-pg || true
           docker network rm sp-mail-ci-net || true
-          test "$ok" = "1"
+          test "$ready_ok" = "1"
 
       - name: Install Trivy
         run: |

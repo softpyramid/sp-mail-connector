@@ -4,11 +4,17 @@ const SENSITIVE_KEY =
 const BEARER_RE = /\bBearer\s+[A-Za-z0-9._\-+=/]+/gi;
 const BASIC_RE = /\bBasic\s+[A-Za-z0-9._\-+=/]+/gi;
 const EMAIL_RE = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
+/** Scrub user:pass@ in postgres:// and other URLs (and bare user:pass@host). */
+const URL_USERINFO_RE =
+  /([a-z][a-z0-9+.-]*:\/\/)([^:/?#\s]+):([^@/?#\s]+)@/gi;
+const BARE_USERINFO_RE = /\b([^:\s/@]+):([^@\s/]+)@([a-z0-9.-]+)/gi;
 
 export function redactString(value: string): string {
   return value
     .replace(BEARER_RE, "Bearer [REDACTED]")
     .replace(BASIC_RE, "Basic [REDACTED]")
+    .replace(URL_USERINFO_RE, "$1$2:[REDACTED]@")
+    .replace(BARE_USERINFO_RE, "$1:[REDACTED]@$3")
     .replace(EMAIL_RE, "[REDACTED_ADDRESS]");
 }
 
