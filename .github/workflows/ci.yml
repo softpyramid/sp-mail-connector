@@ -68,3 +68,28 @@ jobs:
 
       - name: Run gitleaks on full history
         run: gitleaks detect --source . -v
+
+  ci:
+    name: ci
+    runs-on: ubuntu-latest
+    if: always()
+    needs:
+      - unit
+      - gitleaks
+    steps:
+      - name: Require all CI jobs to succeed
+        run: |
+          set -euo pipefail
+          echo "unit=${{ needs.unit.result }}"
+          echo "gitleaks=${{ needs.gitleaks.result }}"
+          failed=0
+          for result in "${{ needs.unit.result }}" "${{ needs.gitleaks.result }}"; do
+            if [ "$result" = "failure" ] || [ "$result" = "cancelled" ]; then
+              echo "Required job ended with $result"
+              failed=1
+            elif [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
+              echo "Required job ended with unexpected result $result"
+              failed=1
+            fi
+          done
+          exit "$failed"
