@@ -56,4 +56,4 @@ Sparse audit trail keyed by connection id and event name. IP values are stored o
 
 ## Not tables
 
-Rate-limit windows, login-failure counters, cool-downs, setup-attempt counters, and per-connection send locks live in process memory by default, or in Redis when `REDIS_URL` is set. Every key has a TTL. Secrets and mail content never go there.
+Rate-limit windows, login-failure counters, cool-downs, setup-attempt counters, and per-connection send locks are planned to live in process memory by default, or in Redis when `REDIS_URL` is set. Every key will have a TTL. Secrets and mail content will never go there.
