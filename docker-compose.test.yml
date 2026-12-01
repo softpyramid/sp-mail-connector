@@ -28,15 +28,43 @@ services:
       timeout: 5s
       retries: 20
 
+  imap-proxy:
+    image: node:22.21.0-bookworm-slim@sha256:f9f7f95dcf1f007b007c4dcd44ea8f7773f931b71dc79d57c216e731c87a090b
+    working_dir: /app
+    volumes:
+      - ./:/app
+      - imap-auth-log:/tmp/imap-auth
+    depends_on:
+      mail:
+        condition: service_healthy
+    environment:
+      LISTEN_PORT: "3143"
+      UPSTREAM_HOST: mail
+      UPSTREAM_PORT: "3143"
+      AUTH_LOG_PATH: /tmp/imap-auth/auth.log
+    command: ["node", "tests/integration/fixtures/imap-capturing-proxy.mjs"]
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "node -e \"require('net').connect(3143,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))\"",
+        ]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
   tester:
     image: node:22.21.0-bookworm-slim@sha256:f9f7f95dcf1f007b007c4dcd44ea8f7773f931b71dc79d57c216e731c87a090b
     working_dir: /app
     volumes:
       - ./:/app
+      - imap-auth-log:/tmp/imap-auth
     depends_on:
       postgres:
         condition: service_healthy
       mail:
+        condition: service_healthy
+      imap-proxy:
         condition: service_healthy
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-connector}
@@ -44,6 +72,12 @@ services:
       TEST_MAIL_HOST: mail
       TEST_IMAP_PORT: "3993"
       TEST_IMAP_PLAIN_PORT: "3143"
+      TEST_IMAP_PROXY_HOST: imap-proxy
+      TEST_IMAP_PROXY_PORT: "3143"
+      TEST_IMAP_AUTH_LOG: /tmp/imap-auth/auth.log
       TEST_SMTP_PORT: "3465"
       CI: "true"
     command: ["bash", "-lc", "apt-get update && apt-get install -y --no-install-recommends python3 make g++ >/dev/null && npm ci && npm run test:integration"]
+
+volumes:
+  imap-auth-log:
