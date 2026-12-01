@@ -76,6 +76,7 @@ services:
       TEST_IMAP_PROXY_PORT: "3143"
       TEST_IMAP_AUTH_LOG: /tmp/imap-auth/auth.log
       TEST_SMTP_PORT: "3465"
+      TEST_SMTP_PLAIN_PORT: "3025"
       CI: "true"
     command: ["bash", "-lc", "apt-get update && apt-get install -y --no-install-recommends python3 make g++ >/dev/null && npm ci && npm run test:integration"]
 

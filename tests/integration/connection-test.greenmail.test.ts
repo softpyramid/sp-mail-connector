@@ -8,6 +8,11 @@ import { CONNECTION_FAILURE_REASONS } from "../../src/mail/failure-reasons.js";
 const greenmailHost = process.env.TEST_MAIL_HOST;
 const run = Boolean(greenmailHost);
 
+/**
+ * Use GreenMail plain ports with security "none" so auth is reached.
+ * GreenMail's TLS ports present a self-signed cert that would map to
+ * "certificate not valid for this host" before LOGIN/AUTH.
+ */
 describe.runIf(run)("connection test against GreenMail", () => {
   it("maps a wrong IMAP password to wrong username or password", async () => {
     const { config } = loadConfig({
@@ -24,15 +29,15 @@ describe.runIf(run)("connection test against GreenMail", () => {
       {
         imap: {
           host: greenmailHost!,
-          port: Number(process.env.TEST_IMAP_PORT ?? "3993"),
-          security: "tls",
+          port: Number(process.env.TEST_IMAP_PLAIN_PORT ?? "3143"),
+          security: "none",
           username: "user@example.test",
           password: secret,
         },
         smtp: {
           host: greenmailHost!,
-          port: Number(process.env.TEST_SMTP_PORT ?? "3465"),
-          security: "tls",
+          port: Number(process.env.TEST_SMTP_PLAIN_PORT ?? "3025"),
+          security: "none",
           username: "user@example.test",
           password: "password-example-test",
         },
@@ -67,15 +72,15 @@ describe.runIf(run)("connection test against GreenMail", () => {
       {
         imap: {
           host: greenmailHost!,
-          port: Number(process.env.TEST_IMAP_PORT ?? "3993"),
-          security: "tls",
+          port: Number(process.env.TEST_IMAP_PLAIN_PORT ?? "3143"),
+          security: "none",
           username: "user@example.test",
           password: "password-example-test",
         },
         smtp: {
           host: greenmailHost!,
-          port: Number(process.env.TEST_SMTP_PORT ?? "3465"),
-          security: "tls",
+          port: Number(process.env.TEST_SMTP_PLAIN_PORT ?? "3025"),
+          security: "none",
           username: "user@example.test",
           password: secret,
         },
