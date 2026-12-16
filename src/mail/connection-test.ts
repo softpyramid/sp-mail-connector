@@ -12,18 +12,20 @@ import {
 } from "./failure-reasons.js";
 import { mapAndLogConnectionError } from "./map-error.js";
 import { requiresInsecureConfirmation, type MailSecurity } from "./security.js";
-import { assertConnectedPeerAllowed, resolveAndGuardHost } from "./ssrf.js";
+import {
+  assertConnectedPeerAllowed,
+  resolveAndGuardHost,
+} from "./ssrf.js";
+import {
+  createDefaultImapProbeGuards,
+  type ConnectionProbeGuards,
+} from "./imap-guards.js";
 
 export { mapConnectionError, mapAndLogConnectionError } from "./map-error.js";
-
-export type ConnectionTestHooks = {
-  /**
-   * Persistence hook for later slices. Must never run on a failed test (AC-1.3).
-   * Slice A does not call this on success either; tests inject it to prove the
-   * failure path does not save.
-   */
-  saveConnection?: (input: ConnectionTestInput) => Promise<void>;
-};
+export {
+  createDefaultImapProbeGuards,
+  type ConnectionProbeGuards,
+} from "./imap-guards.js";
 
 export type MailEndpointInput = {
   host: string;
@@ -37,12 +39,6 @@ export type ConnectionTestInput = {
   imap: MailEndpointInput;
   smtp: MailEndpointInput;
   insecureConfirmed: boolean;
-};
-
-/** Test-only SSRF overrides so local mock IMAP servers can exercise ImapFlow. */
-export type ConnectionProbeGuards = {
-  resolveHost?: typeof resolveAndGuardHost;
-  assertPeer?: typeof assertConnectedPeerAllowed;
 };
 
 async function withTimeout<T>(
@@ -95,10 +91,15 @@ export async function testImap(
   input: MailEndpointInput,
   config: AppConfig,
   log: Logger,
-  guards: ConnectionProbeGuards = {},
+  /**
+   * @internal Optional SSRF overrides for local mock servers.
+   * Production callers must omit this so createDefaultImapProbeGuards applies.
+   */
+  guards?: ConnectionProbeGuards,
 ): Promise<ConnectionFailure | ReturnType<typeof success>> {
-  const resolveHost = guards.resolveHost ?? resolveAndGuardHost;
-  const assertPeer = guards.assertPeer ?? assertConnectedPeerAllowed;
+  const defaults = createDefaultImapProbeGuards();
+  const resolveHost = guards?.resolveHost ?? defaults.resolveHost;
+  const assertPeer = guards?.assertPeer ?? defaults.assertPeer;
 
   const guarded = await resolveHost(input.host, input.port, config);
   if (!guarded.ok) {
@@ -253,7 +254,13 @@ export async function testSmtp(
       rejectUnauthorized: true,
     },
     name: "sp-mail-connector.example.test",
-    getSocket: (_options, callback) => {
+    getSocket: (
+      _options: unknown,
+      callback: (
+        err: Error | null,
+        socketOptions?: { connection: net.Socket | tls.TLSSocket; secured?: boolean },
+      ) => void,
+    ) => {
       void (async () => {
         try {
           const socket = await connectPlainSocket(
@@ -334,16 +341,40 @@ export async function testSmtp(
   }
 }
 
-export type ConnectionTestOptions = ConnectionTestHooks & {
-  /** Test doubles for protocol steps (unit tests). */
+/**
+ * @internal Test-only hooks for runConnectionTest. Not part of the public API.
+ * Callers outside tests must not rely on these options.
+ */
+export type InternalConnectionTestHooks = {
+  /**
+   * @internal Persistence hook. Must never run on a failed test (AC-1.3).
+   */
+  saveConnection?: (input: ConnectionTestInput) => Promise<void>;
+  /**
+   * @internal IMAP step double for unit tests.
+   */
   testImapFn?: typeof testImap;
+  /**
+   * @internal SMTP step double for unit tests.
+   */
   testSmtpFn?: typeof testSmtp;
 };
+
+/** @deprecated Use InternalConnectionTestHooks. Kept as an alias for clarity. */
+export type ConnectionTestHooks = InternalConnectionTestHooks;
+
+/**
+ * Options for runConnectionTest.
+ * @internal The hooks fields are test-only and are not a public API surface.
+ */
+export type ConnectionTestOptions = InternalConnectionTestHooks;
 
 /**
  * Runs IMAP (login + LIST) and SMTP (EHLO + AUTH, no mail sent).
  * Saves nothing on failure (AC-1.3). Returns one fixed failure reason on error (AC-1.2).
  * Security "none" requires insecureConfirmed before a successful result can be saved (AC-1.6).
+ *
+ * @param options @internal Test-only hooks (testImapFn, testSmtpFn, saveConnection).
  */
 export async function runConnectionTest(
   input: ConnectionTestInput,

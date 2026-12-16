@@ -21,7 +21,7 @@ One mailbox connection.
 | smtp_host, smtp_port, smtp_security | Same security enum |
 | imap_username | Shown to the user |
 | smtp_username | Null means same as IMAP |
-| secret_ciphertext, secret_nonce, wrapped_dek | Envelope-encrypted credential JSON |
+| secret_ciphertext, secret_nonce, wrapped_dek | Envelope-encrypted credential JSON (XChaCha20-Poly1305 with AAD bound to `connection:<id>`) |
 | key_version | Operator key version used to wrap the data key |
 | insecure_confirmed_at | Set only when security `none` was confirmed |
 | sent_copy_mode | `append` or `server_saves` |

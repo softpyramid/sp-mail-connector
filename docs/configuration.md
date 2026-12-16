@@ -50,6 +50,27 @@ User-supplied hosts are resolved once. Every address is checked (including unwra
 
 A lost key means every user must reconnect. Keep the key outside the database and outside database backups.
 
+## Operator CLI
+
+```text
+sp-mail-connector allowlist list
+sp-mail-connector allowlist add user@example.test --note "optional"
+sp-mail-connector allowlist add domain:example.test
+sp-mail-connector allowlist remove user@example.test
+sp-mail-connector connections list
+sp-mail-connector connections revoke <connection-id>
+sp-mail-connector connections purge <connection-id>
+```
+
+`ACCESS_MODE=allowlist` (default) refuses new connects until an address or `domain:` pattern is listed. CLI output never includes passwords or tokens.
+
+## Auth pages
+
+- `/oauth/authorize` starts the OAuth authorize flow and redirects to `/connect`.
+- `/connect` is the mailbox setup form (and authorize page).
+- `/manage` lets a user sign in with the live mail password, reconnect, and disconnect.
+- Unauthenticated `/mcp` requests return HTTP 401 with `WWW-Authenticate: Bearer resource_metadata="…/.well-known/oauth-protected-resource"`.
+
 ## Telemetry
 
 There is no phone-home, update check, analytics, or crash reporting by default.

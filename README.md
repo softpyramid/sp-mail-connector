@@ -2,11 +2,11 @@
 
 Open-source, self-hosted IMAP/SMTP mail MCP connector. It is being built to let Grok Bot and other MCP clients list folders, search, read messages and attachments, draft, reply, mark, and move. Sending will be a separate step that needs the user's OK. Delete will move messages to Trash.
 
-**Status: In development, not yet usable.**
+**Status: In development.** Slice B adds per-instance OAuth 2.1, `/connect` and `/manage` pages, and the operator allowlist/connections CLI. Mail tools beyond connection info arrive in a later slice.
 
 ## How it is run
 
-There is no Soft Pyramid-hosted service. Operators install the connector on their own servers. Grok Bot users add an operator's instance by its URL. Soft Pyramid holds no mail credentials. By default, no data is sent to Soft Pyramid.
+There is no Soft Pyramid-hosted service. Operators install the connector on their own servers. Grok Bot users add an operator's instance by its URL (OAuth 2.1 with PKCE). Soft Pyramid holds no mail credentials. By default, no data is sent to Soft Pyramid.
 
 ## Encryption key
 
