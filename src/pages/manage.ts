@@ -39,6 +39,14 @@ export type ManageDeps = {
   db: Db;
   log: Logger;
   setupLimiter: RateLimiter;
+  /**
+   * @internal Test-only IMAP probe override.
+   */
+  testImapFn?: typeof testImap;
+  /**
+   * @internal Test-only SMTP probe override.
+   */
+  testSmtpFn?: typeof testSmtp;
 };
 
 function headers(
@@ -58,6 +66,15 @@ function sessionCookie(value: string, secure: boolean): string {
     path: "/manage",
     maxAgeSeconds: 15 * 60,
   });
+}
+
+function hasSeparateSmtpPassword(c: PublicConnection): boolean {
+  // Non-null smtp_username means outgoing credentials are stored separately.
+  return c.smtp_username !== null;
+}
+
+function needsOutgoingPassword(c: PublicConnection): boolean {
+  return c.status === "needs_reconnect" || hasSeparateSmtpPassword(c);
 }
 
 function renderSignIn(options: {
@@ -120,6 +137,37 @@ ${options.errorHtml ?? ""}
   });
 }
 
+function outgoingPasswordForm(
+  csrf: string,
+  connection: PublicConnection,
+  options?: { prominent?: boolean },
+): string {
+  const needs = connection.status === "needs_reconnect";
+  const separate = hasSeparateSmtpPassword(connection);
+  const heading = needs
+    ? "Outgoing (SMTP) password needed"
+    : separate
+      ? "Update outgoing (SMTP) password"
+      : "Optional: set a different outgoing (SMTP) password";
+  const className =
+    options?.prominent || needs ? "outgoing-box alert alert-warn" : "outgoing-box";
+  return `<div class="${className} stack">
+  <strong>${escapeHtml(heading)}</strong>
+  <form method="post" action="/manage" class="stack" autocomplete="off">
+    <input type="hidden" name="csrf" value="${escapeHtml(csrf)}"/>
+    <input type="hidden" name="connection_id" value="${escapeHtml(connection.id)}"/>
+    <input type="hidden" name="action" value="update_outgoing"/>
+    <div>
+      <label for="smtp_password_${escapeHtml(connection.id)}">Outgoing (SMTP) password</label>
+      <input id="smtp_password_${escapeHtml(connection.id)}" name="smtp_password" type="password" required value=""/>
+    </div>
+    <div class="actions">
+      <button class="btn btn-primary" type="submit">Update outgoing password</button>
+    </div>
+  </form>
+</div>`;
+}
+
 function renderManageList(options: {
   deps: ManageDeps;
   csrf: string;
@@ -138,11 +186,17 @@ function renderManageList(options: {
             const smtpUser =
               c.smtp_username && c.smtp_username !== c.imap_username
                 ? `<div class="muted">Separate SMTP username on file</div>`
-                : "";
+                : hasSeparateSmtpPassword(c)
+                  ? `<div class="muted">Separate outgoing password on file</div>`
+                  : "";
+            const outgoing = outgoingPasswordForm(options.csrf, c, {
+              prominent: needsOutgoingPassword(c),
+            });
             return `<li>
               <div><strong>${escapeHtml(c.mailbox_address)}</strong> ${attention}</div>
               <div class="muted">IMAP ${escapeHtml(c.imap_host)}:${c.imap_port} · SMTP ${escapeHtml(c.smtp_host)}:${c.smtp_port}</div>
               ${smtpUser}
+              ${outgoing}
               <form method="post" action="/manage" class="actions">
                 <input type="hidden" name="csrf" value="${escapeHtml(options.csrf)}"/>
                 <input type="hidden" name="connection_id" value="${escapeHtml(c.id)}"/>
@@ -206,6 +260,8 @@ export async function handleManagePost(
   const ip = getClientIp(req, deps.config.trustProxy);
   const limited = deps.setupLimiter.check(`manage:${ip}`);
   const secure = deps.config.publicUrl.protocol === "https:";
+  const runImap = deps.testImapFn ?? testImap;
+  const runSmtp = deps.testSmtpFn ?? testSmtp;
 
   if (!limited.allowed) {
     sendHtml(
@@ -307,6 +363,138 @@ export async function handleManagePost(
     return;
   }
 
+  if (fields.action === "update_outgoing") {
+    if (!session) {
+      sendHtml(res, 401, renderSignIn({ deps, csrf: csrfFresh }), headers(deps));
+      return;
+    }
+    const connectionId = fields.connection_id ?? "";
+    const owned = await findByUsernameHost(
+      deps.db,
+      session.imapUsername,
+      session.imapHost,
+    );
+    const conn = owned.find((c) => c.id === connectionId);
+    if (!conn) {
+      sendHtml(
+        res,
+        403,
+        renderManageList({
+          deps,
+          csrf: csrfFresh,
+          connections: owned,
+          bannerHtml: `<div class="alert alert-error">That connection is not in this session.</div>`,
+        }),
+        headers(deps),
+      );
+      return;
+    }
+
+    const smtpPassword = fields.smtp_password ?? "";
+    if (!smtpPassword) {
+      sendHtml(
+        res,
+        400,
+        renderManageList({
+          deps,
+          csrf: csrfFresh,
+          connections: owned,
+          bannerHtml: `<div class="alert alert-error">Enter the outgoing (SMTP) password.</div>`,
+        }),
+        headers(deps),
+      );
+      return;
+    }
+
+    const existingSecret = await loadMailboxSecret(
+      deps.db,
+      deps.keys,
+      conn.id,
+    );
+    if (!existingSecret) {
+      sendHtml(
+        res,
+        400,
+        renderManageList({
+          deps,
+          csrf: csrfFresh,
+          connections: owned,
+          bannerHtml: `<div class="alert alert-error">Could not load this connection.</div>`,
+        }),
+        headers(deps),
+      );
+      return;
+    }
+
+    const smtpUser = conn.smtp_username ?? conn.imap_username;
+    const smtpResult = await runSmtp(
+      {
+        host: conn.smtp_host,
+        port: conn.smtp_port,
+        security: conn.smtp_security,
+        username: smtpUser,
+        password: smtpPassword,
+      },
+      deps.config,
+      deps.log,
+    );
+
+    if (!smtpResult.ok) {
+      sendHtml(
+        res,
+        400,
+        renderManageList({
+          deps,
+          csrf: csrfFresh,
+          connections: owned,
+          bannerHtml: `<div class="alert alert-error">Outgoing (SMTP) failed: ${escapeHtml(smtpResult.reason)}. ${escapeHtml(smtpResult.hint)}</div>`,
+        }),
+        headers(deps),
+      );
+      return;
+    }
+
+    const wasShared = !conn.smtp_username;
+    const becomesSeparate =
+      wasShared && smtpPassword !== existingSecret.imap_password;
+    const nextSmtpUsername = wasShared
+      ? becomesSeparate
+        ? conn.imap_username
+        : null
+      : conn.smtp_username;
+    const nextSmtpPassword = nextSmtpUsername ? smtpPassword : null;
+
+    await updateConnectionSecret(
+      deps.db,
+      deps.keys,
+      conn.id,
+      {
+        imap_password: existingSecret.imap_password,
+        smtp_password: nextSmtpPassword,
+      },
+      "active",
+      { smtpUsername: nextSmtpUsername },
+    );
+
+    const refreshed = await findByUsernameHost(
+      deps.db,
+      session.imapUsername,
+      session.imapHost,
+    );
+    sendHtml(
+      res,
+      200,
+      renderManageList({
+        deps,
+        csrf: csrfFresh,
+        connections: refreshed,
+        bannerHtml: `<div class="alert alert-ok">${COPY.reconnected}. Outgoing password updated. Grok Bot can reach this mailbox again.</div>`,
+      }),
+      headers(deps),
+    );
+    return;
+  }
+
   // Sign-in (and reconnect) path.
   const username = (fields.username ?? "").trim();
   const password = fields.password ?? "";
@@ -334,7 +522,7 @@ export async function handleManagePost(
   }
 
   // Live IMAP check before revealing whether connections exist (DN-2).
-  const imapResult = await testImap(
+  const imapResult = await runImap(
     {
       host: imapHost,
       port: imapPort,
@@ -375,7 +563,7 @@ export async function handleManagePost(
       ? (existingSecret?.smtp_password ?? password)
       : password;
 
-    const smtpResult = await testSmtp(
+    const smtpResult = await runSmtp(
       {
         host: conn.smtp_host,
         port: conn.smtp_port,

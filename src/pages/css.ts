@@ -156,6 +156,16 @@ input:focus, select:focus {
   border-color: #efd3a0;
   background: #fff7e8;
 }
+.outgoing-box {
+  margin: 0.75rem 0;
+  padding: 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fafafa;
+}
+.outgoing-box.alert {
+  margin: 0.75rem 0;
+}
 .footer {
   margin-top: 1.25rem;
   color: var(--muted);

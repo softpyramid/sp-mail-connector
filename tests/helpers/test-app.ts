@@ -6,7 +6,7 @@ import { loadConfig } from "../../src/config/load-config.js";
 import { generateOperatorKey } from "../../src/crypto/keys.js";
 import { createDb, destroyDb, type Db } from "../../src/db/client.js";
 import { migrateUp } from "../../src/db/migrate.js";
-import { createApp } from "../../src/http/app.js";
+import { createApp, type AppDeps } from "../../src/http/app.js";
 import { createLogger } from "../../src/logging/logger.js";
 import type { OperatorKeyMaterial } from "../../src/crypto/keys.js";
 import type { AppConfig } from "../../src/config/types.js";
@@ -20,10 +20,16 @@ export type TestApp = {
   close: () => Promise<void>;
 };
 
+export type TestAppProbeHooks = Pick<
+  AppDeps,
+  "runConnectionTestFn" | "testImapFn" | "testSmtpFn"
+>;
+
 export async function startTestApp(options?: {
   accessMode?: "allowlist" | "open";
   mailHostAllowlist?: string;
   mailExtraPorts?: string;
+  probes?: TestAppProbeHooks;
 }): Promise<TestApp> {
   const dir = mkdtempSync(join(tmpdir(), "sp-mail-"));
   const dbPath = join(dir, "test.sqlite");
@@ -46,6 +52,7 @@ export async function startTestApp(options?: {
   const db = createDb(runtimeConfig);
   await migrateUp(db, runtimeConfig.databaseDialect);
   const log = createLogger("error", { component: "test" });
+  const probes = options?.probes ?? {};
 
   let baseUrl = "";
   const server = createServer((req, res) => {
@@ -57,6 +64,7 @@ export async function startTestApp(options?: {
       log,
       dialect: "sqlite",
       keyLoaded: true,
+      ...probes,
     });
     handler(req, res);
   });

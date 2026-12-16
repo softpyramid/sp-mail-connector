@@ -31,6 +31,11 @@ import {
   handleConnectPost,
 } from "../pages/connect.js";
 import { handleManageGet, handleManagePost } from "../pages/manage.js";
+import type {
+  runConnectionTest,
+  testImap,
+  testSmtp,
+} from "../mail/connection-test.js";
 import { apiSecurityHeaders } from "../security/headers.js";
 import { RateLimiter } from "../security/rate-limit.js";
 import { createReadyChecker } from "../server/ready.js";
@@ -50,6 +55,12 @@ export type AppDeps = {
   log: Logger;
   dialect: "sqlite" | "postgres";
   keyLoaded: boolean;
+  /**
+   * @internal Test-only page probe overrides.
+   */
+  runConnectionTestFn?: typeof runConnectionTest;
+  testImapFn?: typeof testImap;
+  testSmtpFn?: typeof testSmtp;
 };
 
 function pathOnly(url: URL): string {
@@ -72,6 +83,11 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
     db: deps.db,
     log: deps.log,
     setupLimiter,
+    ...(deps.runConnectionTestFn
+      ? { runConnectionTestFn: deps.runConnectionTestFn }
+      : {}),
+    ...(deps.testImapFn ? { testImapFn: deps.testImapFn } : {}),
+    ...(deps.testSmtpFn ? { testSmtpFn: deps.testSmtpFn } : {}),
   };
   const hmacKey = deriveHmacKey(deps.keys.primary);
   const secureCookies = deps.config.publicUrl.protocol === "https:";

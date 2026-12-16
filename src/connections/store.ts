@@ -195,6 +195,7 @@ export async function updateConnectionSecret(
   connectionId: string,
   secret: MailboxSecretPayload,
   status: ConnectionStatus,
+  options?: { smtpUsername?: string | null },
 ): Promise<void> {
   const encrypted = await encryptMailboxSecret(keys, secret, { connectionId });
   const now = nowIso();
@@ -206,6 +207,7 @@ export async function updateConnectionSecret(
     status: ConnectionStatus;
     updated_at: string;
     last_ok_at?: string;
+    smtp_username?: string | null;
   } = {
     secret_ciphertext: encrypted.ciphertext,
     secret_nonce: encrypted.nonce,
@@ -216,6 +218,9 @@ export async function updateConnectionSecret(
   };
   if (status === "active") {
     patch.last_ok_at = now;
+  }
+  if (options && "smtpUsername" in options) {
+    patch.smtp_username = options.smtpUsername ?? null;
   }
   await db
     .updateTable("connections")

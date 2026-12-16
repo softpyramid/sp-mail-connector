@@ -1,5 +1,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { isAddressAllowed } from "../access/allowlist.js";
+import {
+  isAddressAllowed,
+  isLoginIdentityAllowed,
+} from "../access/allowlist.js";
 import type { AppConfig } from "../config/types.js";
 import { createConnection } from "../connections/store.js";
 import { deriveHmacKey } from "../crypto/keys.js";
@@ -38,6 +41,10 @@ export type ConnectDeps = {
   db: Db;
   log: Logger;
   setupLimiter: RateLimiter;
+  /**
+   * @internal Test-only override for connection probing.
+   */
+  runConnectionTestFn?: typeof runConnectionTest;
 };
 
 type FormState = {
@@ -209,8 +216,27 @@ ${errorHtml ?? ""}
   });
 }
 
-function headers(deps: ConnectDeps, setCookies: string[] = []): Record<string, string> {
-  const h = pageSecurityHeaders(deps.config.publicUrl);
+function validatedRedirectOrigin(redirectUri: string): string | null {
+  try {
+    return new URL(redirectUri).origin;
+  } catch {
+    return null;
+  }
+}
+
+function headers(
+  deps: ConnectDeps,
+  authorize: AuthorizeSession | null = null,
+  setCookies: string[] = [],
+): Record<string, string> {
+  const formActionOrigins: string[] = [];
+  if (authorize) {
+    const origin = validatedRedirectOrigin(authorize.redirectUri);
+    if (origin) formActionOrigins.push(origin);
+  }
+  const h = pageSecurityHeaders(deps.config.publicUrl, {
+    formActionOrigins,
+  });
   if (setCookies.length === 1) {
     h["set-cookie"] = setCookies[0]!;
   }
@@ -237,7 +263,7 @@ export async function handleConnectGet(
         mode: "invalid",
         showCancel: false,
       }),
-      headers(deps),
+      headers(deps, null),
     );
     return;
   }
@@ -252,7 +278,7 @@ export async function handleConnectGet(
       mode: "form",
       showCancel: true,
     }),
-    headers(deps),
+    headers(deps, authorize),
   );
 }
 
@@ -279,7 +305,7 @@ export async function handleConnectPost(
         mode: "invalid",
         showCancel: false,
       }),
-      headers(deps),
+      headers(deps, null),
     );
     return;
   }
@@ -296,7 +322,7 @@ export async function handleConnectPost(
         showCancel: true,
         errorHtml: `<div class="alert alert-error" role="alert">${escapeHtml(retryAfterMinutesCopy(limited.retryAfterSeconds))}</div>`,
       }),
-      headers(deps),
+      headers(deps, authorize),
     );
     return;
   }
@@ -316,7 +342,7 @@ export async function handleConnectPost(
         showCancel: true,
         errorHtml: `<div class="alert alert-error">Could not read the form.</div>`,
       }),
-      headers(deps),
+      headers(deps, authorize),
     );
     return;
   }
@@ -333,7 +359,7 @@ export async function handleConnectPost(
         mode: "invalid",
         showCancel: false,
       }),
-      headers(deps),
+      headers(deps, authorize),
     );
     return;
   }
@@ -343,7 +369,7 @@ export async function handleConnectPost(
     target.searchParams.set("error", "access_denied");
     if (authorize.state) target.searchParams.set("state", authorize.state);
     sendRedirect(res, target.toString(), 302, {
-      ...headers(deps),
+      ...headers(deps, authorize),
       "set-cookie": clearCookie(AUTHORIZE_COOKIE_NAME),
     });
     return;
@@ -383,7 +409,7 @@ export async function handleConnectPost(
           ? failureAlert(failure)
           : `<div class="alert alert-error" role="alert">${escapeHtml(msg)}</div>`,
       }),
-      headers(deps),
+      headers(deps, authorize),
     );
   };
 
@@ -396,14 +422,41 @@ export async function handleConnectPost(
     return;
   }
 
-  const allowed = await isAddressAllowed(
+  const mailboxAllowed = await isAddressAllowed(
     deps.db,
     deps.config.accessMode,
     form.mailbox_address,
   );
-  if (!allowed) {
+  if (!mailboxAllowed) {
     renderError(COPY.allowlistRefused);
     return;
+  }
+
+  const imapLoginAllowed = await isLoginIdentityAllowed(
+    deps.db,
+    deps.config.accessMode,
+    form.mailbox_address,
+    form.imap_username,
+  );
+  if (!imapLoginAllowed) {
+    renderError(COPY.allowlistRefused);
+    return;
+  }
+
+  const effectiveSmtpUsername = form.different_smtp
+    ? form.smtp_username || form.imap_username
+    : form.imap_username;
+  if (form.different_smtp && form.smtp_username) {
+    const smtpLoginAllowed = await isLoginIdentityAllowed(
+      deps.db,
+      deps.config.accessMode,
+      form.mailbox_address,
+      form.smtp_username,
+    );
+    if (!smtpLoginAllowed) {
+      renderError(COPY.allowlistRefused);
+      return;
+    }
   }
 
   const imapPort = Number(form.imap_port);
@@ -413,7 +466,8 @@ export async function handleConnectPost(
     return;
   }
 
-  const testResult = await runConnectionTest(
+  const probe = deps.runConnectionTestFn ?? runConnectionTest;
+  const testResult = await probe(
     {
       imap: {
         host: form.imap_host,
@@ -426,7 +480,7 @@ export async function handleConnectPost(
         host: form.smtp_host,
         port: smtpPort,
         security: form.smtp_security,
-        username: form.different_smtp ? form.smtp_username || form.imap_username : form.imap_username,
+        username: effectiveSmtpUsername,
         password: smtpPassword,
       },
       insecureConfirmed: form.insecure_confirmed,
@@ -449,9 +503,7 @@ export async function handleConnectPost(
     smtpPort,
     smtpSecurity: form.smtp_security,
     imapUsername: form.imap_username,
-    smtpUsername: form.different_smtp
-      ? form.smtp_username || form.imap_username
-      : null,
+    smtpUsername: form.different_smtp ? effectiveSmtpUsername : null,
     secret: {
       imap_password: imapPassword,
       smtp_password: form.different_smtp ? smtpPassword : null,
@@ -477,7 +529,7 @@ export async function handleConnectPost(
   });
 
   sendRedirect(res, target.toString(), 302, {
-    ...headers(deps),
+    ...headers(deps, authorize),
     "set-cookie": clearCookie(AUTHORIZE_COOKIE_NAME),
   });
 }

@@ -97,3 +97,31 @@ export async function isAddressAllowed(
   }
   return false;
 }
+
+/**
+ * When ACCESS_MODE=allowlist, login usernames must not authenticate a foreign
+ * mailbox. Email-shaped logins must themselves be allowlisted; local-part-only
+ * logins must match the mailbox address local-part.
+ */
+export async function isLoginIdentityAllowed(
+  db: Db,
+  accessMode: AccessMode,
+  mailboxAddress: string,
+  loginUsername: string,
+): Promise<boolean> {
+  if (accessMode === "open") {
+    return true;
+  }
+  const login = loginUsername.trim().toLowerCase();
+  if (!login) {
+    return false;
+  }
+  if (login.includes("@")) {
+    return isAddressAllowed(db, accessMode, login);
+  }
+  const mailbox = normalizeAddress(mailboxAddress);
+  const localPart = mailbox.includes("@")
+    ? mailbox.slice(0, mailbox.lastIndexOf("@"))
+    : mailbox;
+  return login === localPart;
+}
