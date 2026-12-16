@@ -40,6 +40,14 @@ function hasFlag(error: unknown, flag: string): boolean {
   );
 }
 
+/** IMAP tagged response status (NO / BAD) when the library surfaces it. */
+function responseStatus(error: unknown): string {
+  if (typeof error === "object" && error && "responseStatus" in error) {
+    return String((error as { responseStatus?: unknown }).responseStatus ?? "").toLowerCase();
+  }
+  return "";
+}
+
 function isTimeoutCode(code: string): boolean {
   return (
     code === "etimedout" ||
@@ -91,8 +99,18 @@ export function mapConnectionError(
     return failure(protocol, host, port, "login disabled by provider");
   }
 
-  // Auth: structured signals, then narrow phrases (not bare "authenticate").
-  if (
+  // IMAP BAD / malformed LOGIN is not a credential failure (N2).
+  if (protocol === "imap" && responseStatus(error) === "bad") {
+    return failure(protocol, host, port, "unexpected error");
+  }
+
+  // Auth: IMAP requires a real NO (or clear auth-failure text). Do not trust
+  // ImapFlow's authenticationFailed alone — it is also set for BAD responses.
+  if (protocol === "imap") {
+    if (responseStatus(error) === "no") {
+      return failure(protocol, host, port, "wrong username or password");
+    }
+  } else if (
     hasFlag(error, "authenticationFailed") ||
     code === "eauth" ||
     responseCode === 535

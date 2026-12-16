@@ -39,6 +39,12 @@ export type ConnectionTestInput = {
   insecureConfirmed: boolean;
 };
 
+/** Test-only SSRF overrides so local mock IMAP servers can exercise ImapFlow. */
+export type ConnectionProbeGuards = {
+  resolveHost?: typeof resolveAndGuardHost;
+  assertPeer?: typeof assertConnectedPeerAllowed;
+};
+
 async function withTimeout<T>(
   promise: Promise<T>,
   ms: number,
@@ -89,8 +95,12 @@ export async function testImap(
   input: MailEndpointInput,
   config: AppConfig,
   log: Logger,
+  guards: ConnectionProbeGuards = {},
 ): Promise<ConnectionFailure | ReturnType<typeof success>> {
-  const guarded = await resolveAndGuardHost(input.host, input.port, config);
+  const resolveHost = guards.resolveHost ?? resolveAndGuardHost;
+  const assertPeer = guards.assertPeer ?? assertConnectedPeerAllowed;
+
+  const guarded = await resolveHost(input.host, input.port, config);
   if (!guarded.ok) {
     return failure("imap", input.host, input.port, guarded.reason);
   }
@@ -118,6 +128,16 @@ export async function testImap(
     },
   });
 
+  // N1: ImapFlow may emit 'error' after we have already mapped/returned. Without a
+  // listener, that unhandled EventEmitter 'error' exits the Node process.
+  let settled = false;
+  const markSettled = (): void => {
+    settled = true;
+  };
+  client.on("error", () => {
+    // Intentionally empty: presence of the listener prevents process exit.
+  });
+
   // Verify the peer before LOGIN/AUTHENTICATE credentials are sent.
   // ImapFlow keeps authenticate/socket internal; wrap via a narrow escape hatch.
   type ImapFlowAuthHook = {
@@ -127,6 +147,11 @@ export async function testImap(
   const hooked = client as unknown as ImapFlowAuthHook;
   const originalAuthenticate = hooked.authenticate.bind(client);
   hooked.authenticate = async () => {
+    // N1: after the probe has settled, do not throw — a late authenticate from
+    // ImapFlow on a closed socket would otherwise emit an unhandled 'error'.
+    if (settled) {
+      return false;
+    }
     const peer = hooked.socket?.remoteAddress;
     if (!peer) {
       const err = Object.assign(new Error("server address not allowed"), {
@@ -134,7 +159,7 @@ export async function testImap(
       });
       throw err;
     }
-    const peerCheck = assertConnectedPeerAllowed(input.host, peer, config);
+    const peerCheck = assertPeer(input.host, peer, config);
     if (!peerCheck.ok) {
       const err = Object.assign(new Error("server address not allowed"), {
         ssrfBlocked: true,
@@ -151,6 +176,7 @@ export async function testImap(
       () => failure("imap", input.host, input.port, "timed out"),
     );
     if (isFailure(connectResult)) {
+      markSettled();
       return connectResult;
     }
 
@@ -160,6 +186,7 @@ export async function testImap(
       () => failure("imap", input.host, input.port, "timed out"),
     );
     if (isFailure(listResult)) {
+      markSettled();
       return listResult;
     }
 
@@ -169,8 +196,10 @@ export async function testImap(
       host: input.host,
       port: input.port,
     });
+    markSettled();
     return success("imap", input.host, input.port);
   } catch (error) {
+    markSettled();
     try {
       await client.logout();
     } catch {
@@ -185,6 +214,7 @@ export async function testImap(
       error,
     );
   } finally {
+    markSettled();
     try {
       client.close();
     } catch {

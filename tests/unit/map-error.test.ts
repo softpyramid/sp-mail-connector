@@ -8,12 +8,32 @@ import { createLogger } from "../../src/logging/logger.js";
 import { containsCanary } from "../../src/logging/redact.js";
 
 describe("mapConnectionError", () => {
-  it("maps authenticationFailed to wrong username or password", () => {
-    const err = Object.assign(new Error("Login failed"), {
+  it("maps IMAP NO authenticationFailed to wrong username or password", () => {
+    const err = Object.assign(new Error("Command failed"), {
       authenticationFailed: true,
+      responseStatus: "NO",
     });
     expect(mapConnectionError("imap", "mail.example.test", 993, "tls", err).reason).toBe(
       "wrong username or password",
+    );
+  });
+
+  it("maps IMAP BAD authenticationFailed to unexpected error", () => {
+    const err = Object.assign(new Error("Command failed"), {
+      authenticationFailed: true,
+      responseStatus: "BAD",
+    });
+    expect(mapConnectionError("imap", "mail.example.test", 993, "tls", err).reason).toBe(
+      "unexpected error",
+    );
+  });
+
+  it("does not treat bare IMAP authenticationFailed without NO as wrong password", () => {
+    const err = Object.assign(new Error("Command failed"), {
+      authenticationFailed: true,
+    });
+    expect(mapConnectionError("imap", "mail.example.test", 993, "tls", err).reason).toBe(
+      "unexpected error",
     );
   });
 
