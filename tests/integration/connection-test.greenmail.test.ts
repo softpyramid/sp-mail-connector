@@ -82,6 +82,40 @@ describe.runIf(run)("connection test against GreenMail", () => {
     }
   });
 
+  it("accepts the configured GreenMail user with correct credentials", async () => {
+    const { config } = loadConfig({
+      PUBLIC_URL: "https://mail-connector.example.com",
+      ENCRYPTION_KEY: generateOperatorKey(),
+      MAIL_HOST_ALLOWLIST: greenmailHost,
+      MAIL_EXTRA_PORTS: "3025,3143,3465,3993",
+    });
+    const log = createLogger("error");
+    const secret = "password-example-test";
+    const result = await runConnectionTest(
+      {
+        imap: {
+          host: greenmailHost!,
+          port: Number(process.env.TEST_IMAP_PLAIN_PORT ?? "3143"),
+          security: "none",
+          username: "user@example.test",
+          password: secret,
+        },
+        smtp: {
+          host: greenmailHost!,
+          port: Number(process.env.TEST_SMTP_PLAIN_PORT ?? "3025"),
+          security: "none",
+          username: "user@example.test",
+          password: secret,
+        },
+        insecureConfirmed: true,
+      },
+      config,
+      log,
+    );
+    expect(result.ok).toBe(true);
+    expect(JSON.stringify(result)).not.toContain(secret);
+  });
+
   it("combined connection test still returns a fixed reason without leaking secrets", async () => {
     const { config } = loadConfig({
       PUBLIC_URL: "https://mail-connector.example.com",
