@@ -27,7 +27,7 @@
     "better-sqlite3": "11.10.0",
     "imapflow": "1.7.8",
     "ipaddr.js": "2.2.0",
-    "kysely": "0.28.20",
+    "kysely": "0.29.9",
     "libsodium-wrappers": "0.7.15",
     "nodemailer": "10.6.2",
     "pg": "8.16.3"
