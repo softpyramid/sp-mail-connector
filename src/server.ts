@@ -1,31 +1,10 @@
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer } from "node:http";
 import { loadConfig } from "./config/load-config.js";
-import { createDb, destroyDb, type Db } from "./db/client.js";
+import { createDb, destroyDb } from "./db/client.js";
 import { migrateUp } from "./db/migrate.js";
 import { createLogger } from "./logging/logger.js";
 import { ConfigError } from "./errors.js";
-import { createReadyChecker } from "./server/ready.js";
-
-type AppState = {
-  db: Db;
-  keyLoaded: boolean;
-  dialect: "sqlite" | "postgres";
-};
-
-async function readJson(
-  _req: IncomingMessage,
-  res: ServerResponse,
-  status: number,
-  body: Record<string, unknown>,
-): Promise<void> {
-  const payload = JSON.stringify(body);
-  res.writeHead(status, {
-    "content-type": "application/json; charset=utf-8",
-    "content-length": Buffer.byteLength(payload),
-    "cache-control": "no-store",
-  });
-  res.end(payload);
-}
+import { createApp } from "./http/app.js";
 
 async function main(): Promise<void> {
   let loaded;
@@ -47,41 +26,21 @@ async function main(): Promise<void> {
   }
 
   const db = createDb(config, log);
-  const state: AppState = {
-    db,
-    keyLoaded: Boolean(keys.primary),
-    dialect: config.databaseDialect,
-  };
 
   if (config.autoMigrate) {
     await migrateUp(db, config.databaseDialect);
   }
 
-  const isReady = createReadyChecker({
-    keyLoaded: state.keyLoaded,
-    db: state.db,
-    dialect: state.dialect,
+  const handler = createApp({
+    config,
+    keys,
+    db,
+    log,
+    dialect: config.databaseDialect,
+    keyLoaded: Boolean(keys.primary),
   });
 
-  const server = createServer((req, res) => {
-    const url = req.url ?? "/";
-    if (req.method === "GET" && url.startsWith("/healthz")) {
-      void readJson(req, res, 200, { ok: true });
-      return;
-    }
-    if (req.method === "GET" && url.startsWith("/readyz")) {
-      void (async () => {
-        const ready = await isReady();
-        if (!ready) {
-          await readJson(req, res, 503, { ok: false });
-          return;
-        }
-        await readJson(req, res, 200, { ok: true });
-      })();
-      return;
-    }
-    void readJson(req, res, 404, { ok: false, error: "not_found" });
-  });
+  const server = createServer(handler);
 
   const port = Number(process.env.PORT ?? "8080");
   server.listen(port, () => {
