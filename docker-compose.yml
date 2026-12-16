@@ -1,0 +1,56 @@
+services:
+  connector:
+    build: .
+    image: sp-mail-connector:local
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      PUBLIC_URL: ${PUBLIC_URL:-https://mail-connector.example.com}
+      ENCRYPTION_KEY_FILE: /run/secrets/encryption_key
+      DATABASE_URL: ${DATABASE_URL:-sqlite:/data/connector.db}
+      ACCESS_MODE: ${ACCESS_MODE:-allowlist}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      ALLOW_INSECURE_LOCAL: ${ALLOW_INSECURE_LOCAL:-false}
+    volumes:
+      - connector-data:/data
+      - ${ENCRYPTION_KEY_FILE:-./.encryption_key}:/run/secrets/encryption_key:ro
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8080/readyz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  postgres:
+    profiles: ["postgres"]
+    image: postgres:16.9-alpine@sha256:7c688148e5e156d0e86df7ba8ae5a05a2386aaec1e2ad8e6d11bdf10504b1fb7
+    environment:
+      POSTGRES_DB: sp_mail_connector
+      POSTGRES_USER: connector
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    # Do not publish 5432 on all interfaces. Operators who need host access
+    # can add a bind like 127.0.0.1:5432:5432 locally; default is internal-only.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U connector -d sp_mail_connector"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+volumes:
+  connector-data:
+  pgdata:

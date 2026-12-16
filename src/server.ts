@@ -1,14 +1,15 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { loadConfig } from "./config/load-config.js";
 import { createDb, destroyDb, type Db } from "./db/client.js";
-import { migrateUp, migrationsCurrent } from "./db/migrate.js";
+import { migrateUp } from "./db/migrate.js";
 import { createLogger } from "./logging/logger.js";
 import { ConfigError } from "./errors.js";
+import { createReadyChecker } from "./server/ready.js";
 
 type AppState = {
   db: Db;
-  ready: boolean;
   keyLoaded: boolean;
+  dialect: "sqlite" | "postgres";
 };
 
 async function readJson(
@@ -45,15 +46,22 @@ async function main(): Promise<void> {
     );
   }
 
-  const db = createDb(config);
-  const state: AppState = { db, ready: false, keyLoaded: Boolean(keys.primary) };
+  const db = createDb(config, log);
+  const state: AppState = {
+    db,
+    keyLoaded: Boolean(keys.primary),
+    dialect: config.databaseDialect,
+  };
 
   if (config.autoMigrate) {
     await migrateUp(db, config.databaseDialect);
   }
 
-  state.ready =
-    state.keyLoaded && (await migrationsCurrent(db, config.databaseDialect));
+  const isReady = createReadyChecker({
+    keyLoaded: state.keyLoaded,
+    db: state.db,
+    dialect: state.dialect,
+  });
 
   const server = createServer((req, res) => {
     const url = req.url ?? "/";
@@ -62,11 +70,14 @@ async function main(): Promise<void> {
       return;
     }
     if (req.method === "GET" && url.startsWith("/readyz")) {
-      if (!state.ready) {
-        void readJson(req, res, 503, { ok: false });
-        return;
-      }
-      void readJson(req, res, 200, { ok: true });
+      void (async () => {
+        const ready = await isReady();
+        if (!ready) {
+          await readJson(req, res, 503, { ok: false });
+          return;
+        }
+        await readJson(req, res, 200, { ok: true });
+      })();
       return;
     }
     void readJson(req, res, 404, { ok: false, error: "not_found" });
