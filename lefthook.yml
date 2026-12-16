@@ -1,0 +1,12 @@
+# Installed by npm prepare (lefthook install).
+# Findings block the commit or push.
+
+pre-commit:
+  commands:
+    gitleaks:
+      run: gitleaks protect --staged -v
+
+pre-push:
+  commands:
+    gitleaks:
+      run: gitleaks detect --log-opts "@{u}..HEAD" -v

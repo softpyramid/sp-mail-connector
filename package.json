@@ -1,0 +1,51 @@
+{
+  "name": "sp-mail-connector",
+  "version": "0.1.0",
+  "description": "Open-source self-hosted IMAP/SMTP MCP connector for Grok Bot",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "sp-mail-connector": "./dist/cli.js"
+  },
+  "scripts": {
+    "prepare": "lefthook install || true",
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "test:unit": "vitest run tests/unit",
+    "test:integration": "vitest run tests/integration",
+    "test:watch": "vitest",
+    "keygen": "node --import tsx src/cli.ts keygen",
+    "migrate": "node --import tsx src/cli.ts migrate"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "better-sqlite3": "11.10.0",
+    "imapflow": "1.7.8",
+    "kysely": "0.28.20",
+    "libsodium-wrappers": "0.7.15",
+    "nodemailer": "10.6.2",
+    "pg": "8.16.3"
+  },
+  "devDependencies": {
+    "@eslint/js": "9.39.1",
+    "@types/better-sqlite3": "7.6.13",
+    "@types/libsodium-wrappers": "0.7.14",
+    "@types/node": "22.17.2",
+    "@types/nodemailer": "6.4.17",
+    "@types/pg": "8.15.5",
+    "eslint": "9.39.1",
+    "lefthook": "1.12.3",
+    "tsx": "4.20.4",
+    "typescript": "5.9.2",
+    "typescript-eslint": "8.74.0",
+    "vitest": "5.1.2"
+  },
+  "overrides": {
+    "zod": "4.6.7"
+  }
+}
