@@ -27,6 +27,9 @@ describe.runIf(run)("AC-3.2 OAuth MCP E2E with GreenMail", () => {
   let app: TestApp;
 
   beforeAll(async () => {
+    if (!greenmailHost) {
+      throw new Error("TEST_MAIL_HOST is required for GreenMail OAuth E2E.");
+    }
     app = await startTestApp({
       accessMode: "allowlist",
       mailHostAllowlist: greenmailHost,
