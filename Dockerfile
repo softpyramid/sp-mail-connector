@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 
 # Pin Node 22 slim by digest (bookworm-slim 22.21.0).
-FROM node:22.21.0-bookworm-slim@sha256:f9f7f95dcf1f007b007c4dcd44ea8f7773f931b71dc79d57c216e731c87a090b AS build
+FROM node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS build
 WORKDIR /app
 RUN apt-get update \
   && apt-get upgrade -y \
@@ -14,7 +14,7 @@ COPY src ./src
 RUN npm run build \
   && npm prune --omit=dev
 
-FROM node:22.21.0-bookworm-slim@sha256:f9f7f95dcf1f007b007c4dcd44ea8f7773f931b71dc79d57c216e731c87a090b AS runtime
+FROM node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
 # Apply Debian security updates, then drop npm/npx/corepack (runtime needs node only).
